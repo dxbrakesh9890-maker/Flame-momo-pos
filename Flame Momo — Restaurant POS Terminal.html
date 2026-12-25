@@ -1,0 +1,1604 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flame Momo — Restaurant POS Terminal</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body { font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    @media print {
+      body * { visibility: hidden !important; }
+      #thermal-print-area, #thermal-print-area * { visibility: visible !important; }
+      #thermal-print-area {
+        position: fixed !important; left: 0 !important; top: 0 !important;
+        width: 80mm !important; background: #fff !important; color: #000 !important;
+        padding: 4mm !important; box-shadow: none !important; border: none !important;
+      }
+    }
+    .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+    .scroll-thin::-webkit-scrollbar-track { background: transparent; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen select-none">
+  <div id="app"></div>
+  <div id="toast-container" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[120] pointer-events-none"></div>
+  <div id="modal-root"></div>
+
+  <script>
+  (function () {
+    'use strict';
+
+    const STORAGE_KEY = 'flame_momo_html_pos_v1';
+    const SESSION_KEY = 'flame_momo_session_v1';
+
+    const OUTLETS = [
+      { id: 'main', name: 'Flame Momo', branch: 'Main Outlet', address: 'Bur Dubai, Dubai, UAE', phone: '04 500 0000', trn: 'PENDING' },
+      { id: 'express', name: 'Flame Momo', branch: 'Express Counter', address: 'Dubai, UAE', phone: '04 500 0001', trn: 'PENDING' },
+    ];
+
+    const TAX_PRESETS = [
+      { id: 'vat5', label: 'VAT 5%', rate: 5, split: false },
+      { id: 'gst5', label: 'GST 5% (2.5%+2.5%)', rate: 5, split: true },
+      { id: 'gst12', label: 'GST 12% (6%+6%)', rate: 12, split: true },
+      { id: 'gst18', label: 'GST 18% (9%+9%)', rate: 18, split: true },
+      { id: 'none', label: 'No Tax (0%)', rate: 0, split: false },
+    ];
+
+    const CATEGORIES = [
+      { id: 'all', name: 'All Items' },
+      { id: 'momos', name: 'Momos' },
+      { id: 'chai', name: 'Chai & Tea' },
+      { id: 'starters', name: 'Starters & Chaat' },
+      { id: 'mains', name: 'Main Course' },
+      { id: 'beverages', name: 'Beverages' },
+      { id: 'combos', name: 'Combos' },
+    ];
+
+    const EXPENSE_CATEGORIES = [
+      'Raw Material / Grocery',
+      'Vegetables & Dairy',
+      'Gas & Utilities',
+      'Packaging & Boxes',
+      'Staff Advance / Food',
+      'Cleaning & Maintenance',
+      'Delivery / Transport',
+      'Misc / Other',
+    ];
+
+    const QUICK_MODIFIERS = ['Extra Spicy', 'Less Spicy', 'Less Sugar', 'No Ice', 'Extra Chutney', 'No Onion', 'Well Done', 'Parcel Separately'];
+
+    function buildInitialState() {
+      const now = Date.now();
+      const minAgo = (m) => now - m * 60000;
+      const menu = [
+        { id: 'm1', code: 'MM01', name: 'Veg Steam Momos (6 pcs)', category: 'momos', price: 10, diet: 'veg', inStock: true, recipe: [{ id: 'inv-box', qty: 1 }, { id: 'inv-flour', qty: 0.12 }] },
+        { id: 'm2', code: 'MM02', name: 'Veg Fried Momos (6 pcs)', category: 'momos', price: 12, diet: 'veg', inStock: true, recipe: [{ id: 'inv-box', qty: 1 }, { id: 'inv-flour', qty: 0.12 }] },
+        { id: 'm3', code: 'MM03', name: 'Tandoori Paneer Momos', category: 'momos', price: 15, diet: 'veg', inStock: true, recipe: [{ id: 'inv-box', qty: 1 }, { id: 'inv-paneer', qty: 0.1 }] },
+        { id: 'm4', code: 'MM04', name: 'Chicken Steam Momos', category: 'momos', price: 12, diet: 'nonveg', inStock: true, recipe: [{ id: 'inv-box', qty: 1 }, { id: 'inv-chicken', qty: 0.14 }] },
+        { id: 'm5', code: 'MM05', name: 'Chicken Kurkure Momos', category: 'momos', price: 16, diet: 'nonveg', inStock: true, recipe: [{ id: 'inv-box', qty: 1 }, { id: 'inv-chicken', qty: 0.15 }] },
+        { id: 'm6', code: 'MM06', name: 'Flame Chilli Momos', category: 'momos', price: 17, diet: 'nonveg', inStock: true, recipe: [{ id: 'inv-box', qty: 1 }, { id: 'inv-chicken', qty: 0.15 }] },
+        { id: 'm7', code: 'CH01', name: 'Masala Karak Chai', category: 'chai', price: 2.5, diet: 'veg', inStock: true, recipe: [{ id: 'inv-milk', qty: 0.12 }, { id: 'inv-cups', qty: 1 }] },
+        { id: 'm8', code: 'CH02', name: 'Ginger Chai', category: 'chai', price: 2.5, diet: 'veg', inStock: true, recipe: [{ id: 'inv-milk', qty: 0.12 }, { id: 'inv-cups', qty: 1 }] },
+        { id: 'm9', code: 'CH03', name: 'Elaichi Chai', category: 'chai', price: 2.5, diet: 'veg', inStock: true, recipe: [{ id: 'inv-milk', qty: 0.12 }, { id: 'inv-cups', qty: 1 }] },
+        { id: 'm10', code: 'ST01', name: 'Bun Maska', category: 'starters', price: 5, diet: 'veg', inStock: true, recipe: [{ id: 'inv-bun', qty: 1 }] },
+        { id: 'm11', code: 'ST02', name: 'Pani Puri (6 pcs)', category: 'starters', price: 10, diet: 'veg', inStock: true, recipe: [{ id: 'inv-box', qty: 1 }] },
+        { id: 'm12', code: 'ST03', name: 'Peri Peri Fries', category: 'starters', price: 11, diet: 'veg', inStock: true, recipe: [{ id: 'inv-box', qty: 1 }] },
+        { id: 'm13', code: 'ST04', name: 'Chicken Tikka Roll', category: 'starters', price: 14, diet: 'nonveg', inStock: true, recipe: [{ id: 'inv-chicken', qty: 0.12 }, { id: 'inv-box', qty: 1 }] },
+        { id: 'm14', code: 'MC01', name: 'Veg Hakka Noodles', category: 'mains', price: 14, diet: 'veg', inStock: true, recipe: [{ id: 'inv-box', qty: 1 }] },
+        { id: 'm15', code: 'MC02', name: 'Chicken Fried Rice', category: 'mains', price: 16, diet: 'nonveg', inStock: true, recipe: [{ id: 'inv-chicken', qty: 0.14 }, { id: 'inv-box', qty: 1 }] },
+        { id: 'm16', code: 'MC03', name: 'Paneer Chilli Gravy', category: 'mains', price: 18, diet: 'veg', inStock: true, recipe: [{ id: 'inv-paneer', qty: 0.15 }, { id: 'inv-box', qty: 1 }] },
+        { id: 'm17', code: 'BV01', name: 'Classic Cold Coffee', category: 'beverages', price: 12, diet: 'veg', inStock: true, recipe: [{ id: 'inv-milk', qty: 0.2 }, { id: 'inv-cups', qty: 1 }] },
+        { id: 'm18', code: 'BV02', name: 'Mango Lassi', category: 'beverages', price: 10, diet: 'veg', inStock: true, recipe: [{ id: 'inv-milk', qty: 0.15 }, { id: 'inv-cups', qty: 1 }] },
+        { id: 'm19', code: 'BV03', name: 'Fresh Lime Soda', category: 'beverages', price: 7, diet: 'veg', inStock: true, recipe: [{ id: 'inv-cups', qty: 1 }] },
+        { id: 'm20', code: 'CB01', name: 'Momo + Chai Combo', category: 'combos', price: 12, diet: 'veg', inStock: true, recipe: [{ id: 'inv-box', qty: 1 }, { id: 'inv-cups', qty: 1 }] },
+        { id: 'm21', code: 'CB02', name: 'Flame Platter Combo', category: 'combos', price: 29, diet: 'nonveg', inStock: true, recipe: [{ id: 'inv-box', qty: 2 }, { id: 'inv-chicken', qty: 0.22 }] },
+      ];
+
+      const inventory = [
+        { id: 'inv-flour', name: 'Momo Maida Flour', unit: 'kg', stock: 24.5, minStock: 6 },
+        { id: 'inv-chicken', name: 'Fresh Chicken Mince', unit: 'kg', stock: 9.2, minStock: 3 },
+        { id: 'inv-paneer', name: 'Malai Paneer', unit: 'kg', stock: 5.4, minStock: 2 },
+        { id: 'inv-milk', name: 'Fresh Full Cream Milk', unit: 'L', stock: 30, minStock: 8 },
+        { id: 'inv-bun', name: 'Sweet Buns', unit: 'pcs', stock: 48, minStock: 15 },
+        { id: 'inv-box', name: 'Momo Takeaway Boxes', unit: 'pcs', stock: 120, minStock: 30 },
+        { id: 'inv-cups', name: 'Disposable Chai Cups', unit: 'pcs', stock: 260, minStock: 80 },
+      ];
+
+      const tables = [
+        { id: 'T1', label: 'T1', section: 'Main Hall', seats: 2, status: 'available' },
+        { id: 'T2', label: 'T2', section: 'Main Hall', seats: 4, status: 'running' },
+        { id: 'T3', label: 'T3', section: 'Main Hall', seats: 4, status: 'available' },
+        { id: 'T4', label: 'T4', section: 'Main Hall', seats: 4, status: 'printed' },
+        { id: 'T5', label: 'T5', section: 'Main Hall', seats: 2, status: 'available' },
+        { id: 'T6', label: 'T6', section: 'Main Hall', seats: 6, status: 'available' },
+        { id: 'F1', label: 'F1', section: 'Family', seats: 6, status: 'running' },
+        { id: 'F2', label: 'F2', section: 'Family', seats: 6, status: 'available' },
+        { id: 'O1', label: 'O1', section: 'Outdoor', seats: 2, status: 'available' },
+        { id: 'O2', label: 'O2', section: 'Outdoor', seats: 4, status: 'available' },
+      ];
+
+      const activeOrders = {
+        T2: {
+          orderId: 'ORD-1041', orderType: 'dine-in', tableId: 'T2', startedAt: minAgo(11),
+          customerName: 'Rahul Sharma', customerPhone: '+971 50 482 1190',
+          discountType: 'percent', discountValue: 0, chargeAmount: 0, status: 'running', kotCount: 1,
+          items: [
+            { uid: 'i1', itemId: 'm5', code: 'MM05', name: 'Chicken Kurkure Momos', price: 16, qty: 1, sentQty: 1, diet: 'nonveg', note: 'Extra Spicy' },
+            { uid: 'i2', itemId: 'm7', code: 'CH01', name: 'Masala Karak Chai', price: 2.5, qty: 2, sentQty: 2, diet: 'veg', note: 'Less Sugar' },
+          ],
+        },
+        T4: {
+          orderId: 'ORD-1042', orderType: 'dine-in', tableId: 'T4', startedAt: minAgo(24),
+          customerName: 'Aisha Khan', customerPhone: '+971 55 771 3340',
+          discountType: 'percent', discountValue: 10, chargeAmount: 0, status: 'printed', kotCount: 1,
+          items: [
+            { uid: 'i3', itemId: 'm21', code: 'CB02', name: 'Flame Platter Combo', price: 29, qty: 1, sentQty: 1, diet: 'nonveg', note: '' },
+            { uid: 'i4', itemId: 'm18', code: 'BV02', name: 'Mango Lassi', price: 10, qty: 2, sentQty: 2, diet: 'veg', note: 'No Ice' },
+          ],
+        },
+        F1: {
+          orderId: 'ORD-1043', orderType: 'dine-in', tableId: 'F1', startedAt: minAgo(6),
+          customerName: 'Vikas Patel', customerPhone: '+971 52 909 4412',
+          discountType: 'flat', discountValue: 0, chargeAmount: 0, status: 'running', kotCount: 1,
+          items: [
+            { uid: 'i5', itemId: 'm3', code: 'MM03', name: 'Tandoori Paneer Momos', price: 15, qty: 2, sentQty: 2, diet: 'veg', note: 'Extra Chutney' },
+            { uid: 'i6', itemId: 'm14', code: 'MC01', name: 'Veg Hakka Noodles', price: 14, qty: 1, sentQty: 1, diet: 'veg', note: '' },
+          ],
+        },
+      };
+
+      const kdsTickets = [
+        {
+          id: 'KOT-201', kotNumber: 201, tableLabel: 'T2', orderType: 'dine-in', isSupplementary: false, createdAt: minAgo(11), status: 'active',
+          items: [
+            { uid: 'k1', name: 'Chicken Kurkure Momos', qty: 1, note: 'Extra Spicy', done: false },
+            { uid: 'k2', name: 'Masala Karak Chai', qty: 2, note: 'Less Sugar', done: true },
+          ],
+        },
+        {
+          id: 'KOT-202', kotNumber: 202, tableLabel: 'F1', orderType: 'dine-in', isSupplementary: false, createdAt: minAgo(6), status: 'active',
+          items: [
+            { uid: 'k3', name: 'Tandoori Paneer Momos', qty: 2, note: 'Extra Chutney', done: false },
+            { uid: 'k4', name: 'Veg Hakka Noodles', qty: 1, note: '', done: false },
+          ],
+        },
+      ];
+
+      function mkBill(billNo, minsAgo, orderType, tableLabel, customerName, items, paymentMode, discount, charge) {
+        const subtotal = items.reduce((s, it) => s + it.price * it.qty, 0);
+        const taxable = Math.max(0, subtotal - (discount || 0));
+        const tax = +(taxable * 0.05).toFixed(2);
+        const raw = taxable + tax + (charge || 0);
+        const grandTotal = Math.round(raw * 2) / 2;
+        const roundOff = +(grandTotal - raw).toFixed(2);
+        const payments = paymentMode === 'Cash' ? { cash: grandTotal } : paymentMode === 'Card' ? { card: grandTotal } : paymentMode === 'UPI' ? { upi: grandTotal } : { cash: Math.floor(grandTotal / 2), card: +(grandTotal - Math.floor(grandTotal / 2)).toFixed(2) };
+        return { billNo, settledAt: minAgo(minsAgo), orderType, tableLabel, customerName, customerPhone: '', items, subtotal, discount: discount || 0, taxLabel: 'VAT 5%', taxRate: 5, taxSplit: false, tax, charge: charge || 0, roundOff, grandTotal, paymentMode, payments };
+      }
+
+      const completedBills = [
+        mkBill('BILL-1035', 380, 'dine-in', 'T1', 'Walk-in', [{ name: 'Veg Steam Momos (6 pcs)', code: 'MM01', price: 10, qty: 2 }, { name: 'Masala Karak Chai', code: 'CH01', price: 2.5, qty: 2 }], 'Cash'),
+        mkBill('BILL-1036', 310, 'takeaway', 'TA-01', 'Saeed A.', [{ name: 'Chicken Steam Momos', code: 'MM04', price: 12, qty: 3 }], 'Card'),
+        mkBill('BILL-1037', 240, 'delivery', 'DL-01', 'Priya N.', [{ name: 'Flame Chilli Momos', code: 'MM06', price: 17, qty: 2 }, { name: 'Classic Cold Coffee', code: 'BV01', price: 12, qty: 2 }], 'UPI', 4, 4),
+        mkBill('BILL-1038', 180, 'dine-in', 'T3', 'Farhan M.', [{ name: 'Flame Platter Combo', code: 'CB02', price: 29, qty: 2 }, { name: 'Mango Lassi', code: 'BV02', price: 10, qty: 2 }], 'Split', 5, 0),
+        mkBill('BILL-1039', 110, 'quick-bill', 'QB-01', 'Walk-in', [{ name: 'Momo + Chai Combo', code: 'CB01', price: 12, qty: 3 }], 'Cash'),
+        mkBill('BILL-1040', 45, 'dine-in', 'O1', 'Zoya R.', [{ name: 'Tandoori Paneer Momos', code: 'MM03', price: 15, qty: 2 }, { name: 'Fresh Lime Soda', code: 'BV03', price: 7, qty: 2 }], 'Card'),
+      ];
+
+      return {
+        outletId: 'main',
+        taxPresetId: 'vat5',
+        outletOverrides: {},
+        auth: {
+          adminUser: 'admin',
+          adminPass: 'admin123',
+          cashierUser: 'cashier',
+          cashierPass: '1234',
+        },
+        tables,
+        menu,
+        inventory,
+        activeOrders,
+        kdsTickets,
+        completedBills,
+        expenses: [
+          { id: 'exp-1', createdAt: minAgo(360), category: 'Vegetables & Dairy', note: 'Fresh veggies & milk', amount: 75, mode: 'Cash' },
+          { id: 'exp-2', createdAt: minAgo(200), category: 'Packaging & Boxes', note: 'Momo containers & bags', amount: 40, mode: 'Cash' },
+          { id: 'exp-3', createdAt: minAgo(90), category: 'Gas & Utilities', note: 'Gas cylinder refill', amount: 110, mode: 'Card' },
+        ],
+        cashAdditions: [
+          { id: 'ca-1', createdAt: minAgo(450), note: 'Opening Cash Float', amount: 300 },
+        ],
+        staff: [
+          { id: 'st-1', name: 'Ramesh Kumar', role: 'Head Chef', phone: '+971 50 112 2001', status: 'Present' },
+          { id: 'st-2', name: 'Arjun Thapa', role: 'Momo Master', phone: '+971 50 112 2002', status: 'Present' },
+          { id: 'st-3', name: 'Sandeep Verma', role: 'Cashier', phone: '+971 50 112 2003', status: 'Present' },
+          { id: 'st-4', name: 'Imran Ali', role: 'Delivery / Helper', phone: '+971 50 112 2004', status: 'Off' },
+        ],
+        nextKotNumber: 203,
+        nextBillNumber: 1045,
+        nextOrderSeq: 1045,
+      };
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return buildInitialState();
+        const p = JSON.parse(raw);
+        if (!p || !Array.isArray(p.menu) || !p.auth) return buildInitialState();
+        return p;
+      } catch {
+        return buildInitialState();
+      }
+    }
+
+    function saveState() {
+      lastLocalUpdatedAt = Date.now();
+      state._updatedAt = lastLocalUpdatedAt;
+      state._clientId = CLIENT_ID;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+      if (typeof pushStateToFirebase === 'function') pushStateToFirebase();
+    }
+
+    function loadSession() {
+      try {
+        const raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function saveSession(sess) {
+      session = sess;
+      try {
+        if (sess) {
+          sessionStorage.setItem(SESSION_KEY, JSON.stringify(sess));
+        } else {
+          sessionStorage.removeItem(SESSION_KEY);
+          localStorage.removeItem(SESSION_KEY);
+        }
+      } catch {}
+    }
+
+    // Global App State
+    let state = loadState();
+    let session = loadSession(); // { role: 'admin' | 'cashier', username, loginAt, target?: 'pos' | 'backoffice' }
+    let backOfficeUnlocked = session && session.role === 'admin';
+    let loginMode = 'pos'; // pos | backoffice
+    let loginError = '';
+
+    let activeNav = 'pos'; // pos | kds | backoffice | reports
+    let posView = 'menu'; // floor | menu
+    let orderType = 'dine-in';
+    let selectedTableId = 'T2';
+    let tableSection = 'All';
+    let selectedCategory = 'all';
+    let searchQuery = '';
+    let adminTab = 'expenses'; // expenses | menu | inventory | customers | staff | tables | settings
+    let kdsFilter = 'active';
+    let expenseFilter = 'All';
+    let billSearch = '';
+    let draftOrder = {
+      orderId: 'ORD-NEW', orderType: 'takeaway', tableId: null, startedAt: Date.now(),
+      customerName: '', customerPhone: '', discountType: 'percent', discountValue: 0, chargeAmount: 0, status: 'new', kotCount: 0, items: [],
+    };
+    let activeModal = null; // null | note | settle | split | receipt | expense | item | dayend | shortcuts | adminGate
+    let modalPayload = null;
+    let charts = [];
+
+    // Helpers
+    const esc = (str) => String(str == null ? '' : str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const fmtMoney = (n) => `AED ${(Number(n) || 0).toFixed(2)}`;
+    const fmtTime = (ts) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const fmtDateTime = (ts) => `${new Date(ts).toLocaleDateString('en-GB')} ${fmtTime(ts)}`;
+    const fmtElapsed = (startTs) => {
+      const sec = Math.max(0, Math.floor((Date.now() - startTs) / 1000));
+      return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+    };
+
+    function getOutlet() {
+      const base = OUTLETS.find((o) => o.id === state.outletId) || OUTLETS[0];
+      return { ...base, ...((state.outletOverrides || {})[state.outletId] || {}) };
+    }
+    function getTaxPreset() {
+      return TAX_PRESETS.find((t) => t.id === state.taxPresetId) || TAX_PRESETS[0];
+    }
+    function getCurrentOrder() {
+      if (orderType === 'dine-in' && selectedTableId) {
+        return state.activeOrders[selectedTableId] || {
+          orderId: `NEW-${selectedTableId}`, orderType: 'dine-in', tableId: selectedTableId, startedAt: Date.now(),
+          customerName: '', customerPhone: '', discountType: 'percent', discountValue: 0, chargeAmount: 0, status: 'available', kotCount: 0, items: [],
+        };
+      }
+      return draftOrder;
+    }
+    function computeTotals(order) {
+      const tp = getTaxPreset();
+      const items = order.items || [];
+      const subtotal = items.reduce((s, it) => s + it.price * it.qty, 0);
+      const discVal = Math.max(0, Number(order.discountValue) || 0);
+      const discount = order.discountType === 'percent' ? subtotal * (Math.min(100, discVal) / 100) : Math.min(subtotal, discVal);
+      const taxable = Math.max(0, subtotal - discount);
+      const tax = +(taxable * (tp.rate / 100)).toFixed(2);
+      const charge = Math.max(0, Number(order.chargeAmount) || 0);
+      const raw = taxable + tax + charge;
+      const grandTotal = Math.round(raw * 2) / 2;
+      const roundOff = +(grandTotal - raw).toFixed(2);
+      return { subtotal, discount, taxable, tax, charge, roundOff, grandTotal };
+    }
+    function getReportStats() {
+      const bills = state.completedBills || [];
+      const totalSales = bills.reduce((s, b) => s + b.grandTotal, 0);
+      const totalTax = bills.reduce((s, b) => s + (b.tax || 0), 0);
+      const totalDiscount = bills.reduce((s, b) => s + (b.discount || 0), 0);
+      const byPayment = { Cash: 0, Card: 0, UPI: 0 };
+      const byType = { 'dine-in': 0, takeaway: 0, delivery: 0, 'quick-bill': 0 };
+      const itemSales = {};
+      const hourly = {};
+      bills.forEach((b) => {
+        if (b.payments) {
+          byPayment.Cash += Number(b.payments.cash || 0);
+          byPayment.Card += Number(b.payments.card || 0);
+          byPayment.UPI += Number(b.payments.upi || 0);
+        } else {
+          byPayment[b.paymentMode === 'Cash' ? 'Cash' : b.paymentMode === 'Card' ? 'Card' : 'UPI'] += b.grandTotal;
+        }
+        if (byType[b.orderType] !== undefined) byType[b.orderType] += b.grandTotal;
+        b.items.forEach((it) => {
+          if (!itemSales[it.name]) itemSales[it.name] = { name: it.name, qty: 0, revenue: 0 };
+          itemSales[it.name].qty += it.qty;
+          itemSales[it.name].revenue += it.price * it.qty;
+        });
+        const hr = `${String(new Date(b.settledAt).getHours()).padStart(2, '0')}:00`;
+        hourly[hr] = (hourly[hr] || 0) + b.grandTotal;
+      });
+      const totalExpenses = (state.expenses || []).reduce((s, e) => s + Number(e.amount || 0), 0);
+      const cashExpenses = (state.expenses || []).filter((e) => e.mode === 'Cash').reduce((s, e) => s + Number(e.amount || 0), 0);
+      const addedCash = (state.cashAdditions || []).reduce((s, c) => s + Number(c.amount || 0), 0);
+      const cashInHand = +(byPayment.Cash + addedCash - cashExpenses).toFixed(2);
+      const netProfit = +(totalSales - totalExpenses).toFixed(2);
+      const activeValue = Object.values(state.activeOrders).reduce((s, o) => s + computeTotals(o).grandTotal, 0);
+      const topItems = Object.values(itemSales).sort((a, b) => b.revenue - a.revenue).slice(0, 6);
+      const hourlyArr = Object.entries(hourly).sort((a, b) => a[0].localeCompare(b[0]));
+      return { totalSales, totalTax, totalDiscount, count: bills.length, avg: bills.length ? totalSales / bills.length : 0, byPayment, byType, topItems, hourlyArr, totalExpenses, cashExpenses, addedCash, cashInHand, netProfit, activeValue };
+    }
+
+    let toastTimer;
+    function showToast(msg, tone = 'dark') {
+      const box = document.getElementById('toast-container');
+      const cls = tone === 'error' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white';
+      box.innerHTML = `<div class="${cls} px-4 py-2.5 rounded-xl shadow-xl text-sm font-bold border border-white/10">${esc(msg)}</div>`;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { box.innerHTML = ''; }, 2800);
+    }
+
+    function dietDotHtml(diet) {
+      const c = diet === 'nonveg' ? 'border-rose-600' : diet === 'egg' ? 'border-amber-500' : 'border-emerald-600';
+      const d = diet === 'nonveg' ? 'bg-rose-600' : diet === 'egg' ? 'bg-amber-500' : 'bg-emerald-600';
+      return `<span class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border-2 bg-white ${c}"><span class="h-2 w-2 rounded-full ${d}"></span></span>`;
+    }
+
+    function qrSvg(value, size = 90) {
+      const n = 21;
+      let h = 2166136261;
+      for (let i = 0; i < value.length; i++) { h ^= value.charCodeAt(i); h = Math.imul(h, 16777619); }
+      const finder = (r, c, lr, lc) => {
+        const dr = r - lr, dc = c - lc;
+        return dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4);
+      };
+      let rects = '';
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          let on = false;
+          if (r < 7 && c < 7) on = finder(r, c, 0, 0);
+          else if (r < 7 && c >= n - 7) on = finder(r, c, 0, n - 7);
+          else if (r >= n - 7 && c < 7) on = finder(r, c, n - 7, 0);
+          else if (r === 6 || c === 6) on = (r + c) % 2 === 0;
+          else if ((r === 7 && (c < 8 || c >= n - 8)) || (c === 7 && (r < 8 || r >= n - 8))) on = false;
+          else { let x = h ^ (r * 73 + c * 197); x = Math.imul(x ^ (x >>> 15), 2246822507); on = (x & 1) === 1; }
+          if (on) rects += `<rect x="${c}" y="${r}" width="1" height="1" fill="#000"/>`;
+        }
+      }
+      return `<svg width="${size}" height="${size}" viewBox="0 0 ${n} ${n}" class="mx-auto bg-white p-1 border border-black">${rects}</svg>`;
+    }
+
+    function applyStockDeduction(items) {
+      const map = {};
+      state.inventory.forEach((r) => { map[r.id] = r; });
+      items.forEach((it) => {
+        const m = state.menu.find((x) => x.id === it.itemId);
+        if (m && Array.isArray(m.recipe)) {
+          m.recipe.forEach((rec) => {
+            if (map[rec.id]) map[rec.id].stock = Math.max(0, +(map[rec.id].stock - rec.qty * it.qty).toFixed(2));
+          });
+        }
+      });
+    }
+
+    function updateOrder(fn) {
+      if (orderType === 'dine-in' && selectedTableId) {
+        const existing = state.activeOrders[selectedTableId] || {
+          orderId: `ORD-${state.nextOrderSeq}`, orderType: 'dine-in', tableId: selectedTableId, startedAt: Date.now(),
+          customerName: '', customerPhone: '', discountType: 'percent', discountValue: 0, chargeAmount: 0, status: 'running', kotCount: 0, items: [],
+        };
+        const isNew = !state.activeOrders[selectedTableId];
+        fn(existing);
+        if (existing.items.length === 0 && existing.kotCount === 0) {
+          delete state.activeOrders[selectedTableId];
+          const tbl = state.tables.find((t) => t.id === selectedTableId);
+          if (tbl) tbl.status = 'available';
+        } else {
+          state.activeOrders[selectedTableId] = existing;
+          const tbl = state.tables.find((t) => t.id === selectedTableId);
+          if (tbl && tbl.status === 'available') tbl.status = 'running';
+          if (isNew) state.nextOrderSeq++;
+        }
+      } else {
+        fn(draftOrder);
+      }
+      saveState();
+    }
+
+    function downloadCsv(filename, headers, rows) {
+      const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    // -----------------------------------------------------------------------
+    // RENDER: LOGIN PAGE (POS & Back Office Login with Username & Password)
+    // -----------------------------------------------------------------------
+    function renderLogin() {
+      const outlet = getOutlet();
+      return `
+      <div class="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-orange-950 flex items-center justify-center p-4">
+        <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden border border-white/10">
+          <div class="bg-slate-900 text-white px-6 py-6 text-center relative overflow-hidden">
+            <div class="absolute -top-10 -right-10 w-32 h-32 rounded-full bg-orange-600/20 blur-xl"></div>
+            <div class="mx-auto w-14 h-14 rounded-2xl bg-orange-600 flex items-center justify-center text-white font-black text-2xl shadow-lg mb-3">
+              FM
+            </div>
+            <h1 class="text-2xl font-black tracking-tight">${esc(outlet.name)}</h1>
+            <p class="text-xs text-slate-400 mt-1">${esc(outlet.branch)} • Restaurant POS Terminal</p>
+          </div>
+
+          <div class="p-6">
+            <div class="mb-4 text-center">
+              <span class="inline-block px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold uppercase tracking-wider">POS Cashier &amp; Counter Login</span>
+            </div>
+
+            <form id="login-form" class="space-y-4">
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1">Username / Staff ID</label>
+                <input id="login-user" type="text" required autocomplete="username"
+                  value="${loginMode === 'backoffice' ? esc(state.auth.adminUser) : esc(state.auth.cashierUser)}"
+                  placeholder="Enter username"
+                  class="w-full px-4 py-3 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-100 outline-none" />
+              </div>
+
+              <div>
+                <label class="block text-xs font-extrabold text-slate-700 mb-1">Password / PIN</label>
+                <input id="login-pass" type="password" required autocomplete="current-password"
+                  placeholder="Enter password"
+                  class="w-full px-4 py-3 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-100 outline-none" />
+              </div>
+
+              ${loginError ? `<div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">${esc(loginError)}</div>` : ''}
+
+              <button type="submit" class="w-full py-3.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-black text-sm shadow-lg transition active:scale-[0.98]">
+                ${loginMode === 'backoffice' ? 'Sign In to Back Office' : 'Sign In to POS'}
+              </button>
+            </form>
+
+            <!-- Demo Credentials Box -->
+            <div class="mt-5 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] space-y-1.5">
+              <div class="font-extrabold text-slate-700 uppercase tracking-wider">Demo Login Credentials</div>
+              <div class="flex items-center justify-between text-slate-600">
+                <span>POS Cashier: <b class="text-slate-900">${esc(state.auth.cashierUser)}</b> / <b class="text-slate-900">${esc(state.auth.cashierPass)}</b></span>
+                <button data-action="quick-fill" data-role="cashier" class="text-orange-600 font-bold hover:underline">Fill</button>
+              </div>
+              <div class="flex items-center justify-between text-slate-600">
+                <span>Manager (All POS): <b class="text-slate-900">${esc(state.auth.adminUser)}</b> / <b class="text-slate-900">${esc(state.auth.adminPass)}</b></span>
+                <button data-action="quick-fill" data-role="admin" class="text-orange-600 font-bold hover:underline">Fill</button>
+              </div>
+              <p class="text-[10px] text-slate-400 pt-1">You can change passwords anytime inside Back Office → Settings.</p>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    }
+
+    // -----------------------------------------------------------------------
+    // RENDER: HEADER
+    // -----------------------------------------------------------------------
+    function renderHeader() {
+      const outlet = getOutlet();
+      const runningCount = Object.keys(state.activeOrders).length;
+      const activeKds = state.kdsTickets.filter((k) => k.status === 'active').length;
+      const lowStock = state.inventory.filter((r) => r.stock <= r.minStock).length;
+      const stats = getReportStats();
+
+      return `
+      <header class="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="h-9 w-9 shrink-0 rounded-xl bg-orange-600 text-white font-black text-sm flex items-center justify-center shadow-sm">FM</div>
+            <div class="min-w-0">
+              <div class="font-extrabold text-sm sm:text-base leading-tight truncate">${esc(outlet.name)}</div>
+              <div class="flex items-center gap-1 text-[11px] text-slate-500">
+                <select id="outlet-select" class="bg-transparent font-semibold text-slate-600 outline-none cursor-pointer">
+                  ${OUTLETS.map((o) => `<option value="${o.id}" ${o.id === state.outletId ? 'selected' : ''}>${esc(o.branch)}</option>`).join('')}
+                </select>
+                <span>•</span>
+                <span class="uppercase font-bold ${session.role === 'admin' ? 'text-orange-600' : 'text-emerald-700'}">${esc(session.username)}</span>
+              </div>
+            </div>
+          </div>
+
+          ${activeNav === 'pos' ? `
+          <div class="relative flex-1 min-w-[170px] max-w-md order-3 lg:order-2 w-full lg:w-auto">
+            <input id="quick-search" type="text" value="${esc(searchQuery)}" placeholder="Search item or code (e.g. MM01, CH01)... [F2]"
+              class="w-full pl-3 pr-12 py-2 text-sm bg-slate-100 border border-slate-200 rounded-xl focus:bg-white focus:border-orange-500 focus:ring-2 focus:ring-orange-100 outline-none" />
+            <kbd class="hidden sm:block absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-slate-300 text-slate-500">F2</kbd>
+          </div>` : ''}
+
+          <div class="flex items-center gap-1.5 order-2 lg:order-3">
+            <button data-action="go-floor" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-orange-50 border border-orange-200 text-orange-800 text-xs font-bold">
+              <span class="h-2 w-2 rounded-full bg-orange-500 animate-pulse"></span> Running: ${runningCount}
+            </button>
+
+            <nav class="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+              ${[
+                { id: 'pos', label: 'POS' },
+                { id: 'kds', label: `KDS${activeKds > 0 ? ` (${activeKds})` : ''}` },
+                { id: 'reports', label: 'Reports' },
+              ].map((t) => `<button data-action="nav" data-nav="${t.id}" class="px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${activeNav === t.id ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:bg-white'}">${t.label}</button>`).join('')}
+            </nav>
+
+            <button data-action="open-modal" data-modal="shortcuts" class="hidden sm:flex px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 text-xs font-bold" title="Shortcuts">⌨</button>
+            <span id="fb-sync-badge" class="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-extrabold"><span class="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse"></span> Syncing...</span>
+            <a href="flame-momo-back-office.html" class="hidden md:inline-flex px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-[11px] font-bold">Back Office ↗</a>
+            <button data-action="logout" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">Logout</button>
+          </div>
+        </div>
+
+        ${activeNav === 'pos' ? `
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-slate-50 border-t border-slate-200">
+          <div class="flex items-center gap-1.5 overflow-x-auto">
+            ${[
+              { id: 'dine-in', label: 'Dine-In' },
+              { id: 'takeaway', label: 'Takeaway' },
+              { id: 'delivery', label: 'Delivery' },
+              { id: 'quick-bill', label: 'Quick Bill' },
+            ].map((ot) => `<button data-action="order-type" data-type="${ot.id}" class="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap border transition ${orderType === ot.id ? 'bg-emerald-600 text-white border-emerald-700' : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'}">${ot.label}</button>`).join('')}
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button data-action="open-modal" data-modal="expense" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">
+              − Expense (${fmtMoney(stats.totalExpenses)})
+            </button>
+            <button data-action="open-modal" data-modal="expense" class="hidden xl:inline-flex px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+              Cash: ${fmtMoney(stats.cashInHand)}
+            </button>
+            <div class="flex bg-white p-0.5 rounded-lg border border-slate-200">
+              <button data-action="pos-view" data-view="floor" class="px-2.5 py-1 rounded-md text-xs font-bold ${posView === 'floor' ? 'bg-slate-900 text-white' : 'text-slate-600'}">Tables</button>
+              <button data-action="pos-view" data-view="menu" class="px-2.5 py-1 rounded-md text-xs font-bold ${posView === 'menu' ? 'bg-slate-900 text-white' : 'text-slate-600'}">Menu</button>
+            </div>
+          </div>
+        </div>` : ''}
+      </header>`;
+    }
+
+    // -----------------------------------------------------------------------
+    // RENDER: POS SCREEN
+    // -----------------------------------------------------------------------
+    function renderPOS() {
+      const ord = getCurrentOrder();
+      const totals = computeTotals(ord);
+      const tp = getTaxPreset();
+      const q = searchQuery.trim().toLowerCase();
+      const filteredMenu = state.menu.filter((m) => (selectedCategory === 'all' || m.category === selectedCategory) && (!q || m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q)));
+      const unsentCount = ord.items.reduce((s, i) => s + Math.max(0, i.qty - (i.sentQty || 0)), 0);
+
+      const leftPanel = posView === 'floor' ? `
+        <div class="flex-1 overflow-y-auto p-3 sm:p-4 scroll-thin">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div class="flex gap-1.5 flex-wrap">
+              ${['All', 'Main Hall', 'Family', 'Outdoor'].map((sec) => `<button data-action="table-section" data-section="${sec}" class="px-3 py-1.5 rounded-lg text-xs font-bold border ${tableSection === sec ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}">${sec}</button>`).join('')}
+            </div>
+            <div class="flex items-center gap-3 text-[11px] font-bold">
+              <span class="text-emerald-700">● Available</span>
+              <span class="text-orange-700">● Running</span>
+              <span class="text-amber-700">● Bill Printed</span>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+            ${state.tables.filter((t) => tableSection === 'All' || t.section === tableSection).map((t) => {
+              const tOrd = state.activeOrders[t.id];
+              const st = t.status === 'running' ? 'bg-orange-50 border-orange-400 text-orange-950' : t.status === 'printed' ? 'bg-amber-50 border-amber-400 text-amber-950' : 'bg-emerald-50 border-emerald-300 text-emerald-950';
+              const badge = t.status === 'running' ? 'bg-orange-600 text-white' : t.status === 'printed' ? 'bg-amber-500 text-slate-950' : 'bg-emerald-600 text-white';
+              const lbl = t.status === 'running' ? 'Running' : t.status === 'printed' ? 'Printed' : 'Available';
+              return `
+              <button data-action="select-table" data-id="${t.id}" class="p-3.5 rounded-2xl border-2 text-left flex flex-col justify-between min-h-[120px] transition ${st} ${orderType === 'dine-in' && selectedTableId === t.id ? 'ring-2 ring-offset-2 ring-slate-900' : ''}">
+                <div class="flex items-start justify-between w-full">
+                  <div><div class="text-xl font-black leading-none">${esc(t.label)}</div><div class="text-[11px] opacity-70 mt-1">${t.seats} seats • ${esc(t.section)}</div></div>
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase ${badge}">${lbl}</span>
+                </div>
+                ${tOrd ? `<div class="mt-3 pt-2 border-t border-black/10 flex justify-between items-end w-full text-[11px] font-bold"><span class="table-timer" data-start="${tOrd.startedAt}">⏱ ${fmtElapsed(tOrd.startedAt)}</span><span class="text-sm font-black tabular-nums">${fmtMoney(computeTotals(tOrd).grandTotal)}</span></div>` : `<div class="mt-3 pt-2 border-t border-emerald-200 text-[11px] font-bold text-emerald-700">Tap to open menu →</div>`}
+              </button>`;
+            }).join('')}
+          </div>
+        </div>` : `
+        <div class="flex-1 flex flex-col sm:flex-row min-h-0 overflow-hidden">
+          <aside class="flex sm:flex-col gap-1 p-2 bg-white border-b sm:border-b-0 sm:border-r border-slate-200 overflow-x-auto sm:overflow-y-auto sm:w-40 shrink-0 scroll-thin">
+            ${CATEGORIES.map((c) => {
+              const cnt = c.id === 'all' ? state.menu.length : state.menu.filter((m) => m.category === c.id).length;
+              return `<button data-action="category" data-cat="${c.id}" class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 ${selectedCategory === c.id ? 'bg-orange-600 text-white' : 'text-slate-700 hover:bg-slate-100'}"><span>${esc(c.name)}</span><span class="text-[10px] opacity-75">${cnt}</span></button>`;
+            }).join('')}
+          </aside>
+          <div class="flex-1 overflow-y-auto p-3 scroll-thin">
+            <div class="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5">
+              ${filteredMenu.map((m) => {
+                const qty = ord.items.filter((i) => i.itemId === m.id).reduce((s, i) => s + i.qty, 0);
+                return `
+                <button data-action="add-item" data-id="${m.id}" class="flex flex-col justify-between p-3 rounded-xl bg-white border-2 text-left min-h-[104px] shadow-sm active:scale-[0.97] transition ${!m.inStock ? 'opacity-50 border-slate-200' : qty > 0 ? 'border-orange-500 bg-orange-50/40' : 'border-slate-200 hover:border-orange-400'}">
+                  <div class="flex items-start justify-between w-full gap-1">
+                    <span class="text-[10px] font-black px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">${esc(m.code)}</span>
+                    <div class="flex items-center gap-1">${qty > 0 ? `<span class="px-1.5 rounded-full bg-orange-600 text-white text-[10px] font-black">${qty}</span>` : ''}${dietDotHtml(m.diet)}</div>
+                  </div>
+                  <div class="font-bold text-sm text-slate-900 leading-snug mt-2">${esc(m.name)}</div>
+                  <div class="flex items-center justify-between w-full mt-2 pt-1.5 border-t border-slate-100">
+                    <span class="text-sm font-black text-emerald-700 tabular-nums">${fmtMoney(m.price)}</span>
+                    <span class="text-[11px] font-bold ${m.inStock ? 'text-slate-400' : 'text-rose-600'}">${m.inStock ? '+' : 'OUT'}</span>
+                  </div>
+                </button>`;
+              }).join('') || `<div class="col-span-full py-12 text-center text-slate-400 text-sm font-bold">No items found for "${esc(searchQuery)}"</div>`}
+            </div>
+          </div>
+        </div>`;
+
+      return `
+      <main class="flex flex-col lg:flex-row h-[calc(100vh-108px)] overflow-hidden">
+        <div class="flex-1 flex flex-col min-w-0 overflow-hidden bg-slate-100">${leftPanel}</div>
+
+        <!-- RIGHT CART PANEL -->
+        <aside class="w-full lg:w-[375px] xl:w-[400px] shrink-0 flex flex-col bg-white border-t lg:border-t-0 lg:border-l border-slate-200 max-h-[55vh] lg:max-h-none">
+          <div class="px-3.5 py-2.5 bg-slate-900 text-white flex items-center justify-between">
+            <div>
+              <div class="font-extrabold text-sm">${orderType === 'dine-in' ? `Table ${esc(selectedTableId)}` : esc(orderType.toUpperCase())} ${ord.status === 'printed' ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black">PRINTED</span>' : ord.status === 'running' ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-orange-500 text-white text-[10px] font-black">RUNNING</span>' : ''}</div>
+              <div class="text-[11px] text-slate-400">${ord.items.length} item(s) • KOTs sent: ${ord.kotCount || 0}</div>
+            </div>
+            ${ord.items.length ? `<button data-action="clear-cart" class="text-xs font-bold text-slate-400 hover:text-rose-400">Clear</button>` : ''}
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5 px-3 py-2 bg-slate-50 border-b border-slate-200">
+            <input id="cust-name" type="text" value="${esc(ord.customerName || '')}" placeholder="Customer Name" class="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:border-orange-500" />
+            <input id="cust-phone" type="tel" value="${esc(ord.customerPhone || '')}" placeholder="WhatsApp Phone" class="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:border-orange-500" />
+          </div>
+
+          <div class="flex-1 overflow-y-auto px-3 py-2 space-y-1.5 scroll-thin">
+            ${ord.items.length === 0 ? `<div class="h-32 flex flex-col items-center justify-center text-slate-400 text-xs font-semibold">Tap any menu item or press F2 to search</div>` : ord.items.map((it) => {
+              const unsent = Math.max(0, it.qty - (it.sentQty || 0));
+              return `
+              <div class="p-2 rounded-xl border border-slate-200 bg-white">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5">${dietDotHtml(it.diet)}<span class="font-bold text-xs truncate">${esc(it.name)}</span>${unsent > 0 ? `<span class="text-[9px] font-black px-1 rounded bg-orange-100 text-orange-700">+${unsent}</span>` : ''}</div>
+                    <div class="flex items-center gap-2 mt-1">
+                      <span class="text-[11px] text-slate-500 tabular-nums">${fmtMoney(it.price)}</span>
+                      <button data-action="edit-note" data-uid="${it.uid}" class="text-[10px] font-bold px-1.5 py-0.5 rounded ${it.note ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500'}">${it.note ? esc(it.note) : '+ Note'}</button>
+                    </div>
+                  </div>
+                  <div class="flex flex-col items-end gap-1 shrink-0">
+                    <div class="font-black text-xs tabular-nums">${fmtMoney(it.price * it.qty)}</div>
+                    <div class="flex items-center gap-1">
+                      <button data-action="qty" data-uid="${it.uid}" data-delta="-1" class="w-6 h-6 rounded bg-slate-100 font-black">−</button>
+                      <span class="w-5 text-center text-xs font-black tabular-nums">${it.qty}</span>
+                      <button data-action="qty" data-uid="${it.uid}" data-delta="1" class="w-6 h-6 rounded bg-emerald-100 text-emerald-800 font-black">+</button>
+                      <button data-action="remove-item" data-uid="${it.uid}" class="w-6 h-6 rounded text-slate-400 hover:text-rose-600 font-bold">✕</button>
+                    </div>
+                  </div>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>
+
+          <div class="px-3.5 py-2.5 bg-slate-50 border-t border-slate-200 space-y-1.5 text-xs">
+            <div class="flex justify-between font-semibold text-slate-600"><span>Subtotal</span><span class="tabular-nums">${fmtMoney(totals.subtotal)}</span></div>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1">
+                <span class="font-semibold text-slate-600">Discount</span>
+                <button data-action="disc-type" data-type="percent" class="px-1.5 py-0.5 rounded text-[10px] font-bold border ${ord.discountType === 'percent' ? 'bg-slate-900 text-white' : 'bg-white text-slate-500'}">%</button>
+                <button data-action="disc-type" data-type="flat" class="px-1.5 py-0.5 rounded text-[10px] font-bold border ${ord.discountType === 'flat' ? 'bg-slate-900 text-white' : 'bg-white text-slate-500'}">AED</button>
+              </div>
+              <div class="flex items-center gap-1">
+                <input id="disc-val" type="number" min="0" value="${ord.discountValue || ''}" placeholder="0" class="w-14 px-2 py-0.5 text-right font-bold bg-white border border-slate-200 rounded" />
+                <span class="w-18 text-right font-bold text-rose-600 tabular-nums">−${fmtMoney(totals.discount)}</span>
+              </div>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <select id="tax-select" class="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[11px] font-semibold">
+                ${TAX_PRESETS.map((t) => `<option value="${t.id}" ${t.id === state.taxPresetId ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+              </select>
+              <span class="font-semibold tabular-nums">${fmtMoney(totals.tax)}</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-slate-600">Delivery / Pkg</span>
+              <input id="charge-val" type="number" min="0" value="${ord.chargeAmount || ''}" placeholder="0.00" class="w-20 px-2 py-0.5 text-right font-bold bg-white border border-slate-200 rounded" />
+            </div>
+            <div class="flex justify-between text-[11px] text-slate-500"><span>Round-off</span><span class="tabular-nums">${totals.roundOff >= 0 ? '+' : ''}${totals.roundOff.toFixed(2)}</span></div>
+            <div class="flex items-center justify-between pt-2 border-t border-slate-300">
+              <span class="text-sm font-black uppercase">Grand Total</span>
+              <span class="text-xl font-black text-emerald-700 tabular-nums">${fmtMoney(totals.grandTotal)}</span>
+            </div>
+          </div>
+
+          <div class="p-2.5 bg-white border-t border-slate-200 grid grid-cols-2 gap-2">
+            <button data-action="save-kot" class="py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold">${ord.kotCount > 0 && unsentCount > 0 ? `Supp. KOT (${unsentCount})` : 'Save & KOT'} [F8]</button>
+            <button data-action="save-order" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold">Save Order [F7]</button>
+            <button data-action="open-settle" class="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">Settle & Bill [F9]</button>
+            <button data-action="open-modal" data-modal="split" class="py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">Split Bill</button>
+          </div>
+        </aside>
+      </main>`;
+    }
+
+    // -----------------------------------------------------------------------
+    // RENDER: KDS SCREEN
+    // -----------------------------------------------------------------------
+    function renderKDS() {
+      const list = state.kdsTickets.filter((t) => kdsFilter === 'all' || t.status === kdsFilter);
+      return `
+      <main class="p-4 max-w-7xl mx-auto">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h1 class="text-xl font-black">Kitchen Display System (KDS)</h1>
+            <p class="text-xs text-slate-500">Live tickets with timers, modifiers &amp; supplementary KOT badges</p>
+          </div>
+          <div class="flex bg-white p-1 rounded-xl border border-slate-200 gap-1">
+            ${['active', 'ready', 'all'].map((f) => `<button data-action="kds-filter" data-filter="${f}" class="px-3 py-1.5 rounded-lg text-xs font-bold capitalize ${kdsFilter === f ? 'bg-slate-900 text-white' : 'text-slate-600'}">${f}</button>`).join('')}
+          </div>
+        </div>
+        ${list.length === 0 ? `<div class="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500 font-bold">No tickets in "${kdsFilter}" queue.</div>` : `
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          ${list.map((t) => {
+            const min = Math.floor((Date.now() - t.createdAt) / 60000);
+            const tCls = t.status === 'ready' ? 'bg-emerald-600 text-white' : min >= 12 ? 'bg-rose-600 text-white' : min >= 5 ? 'bg-amber-500 text-slate-950' : 'bg-emerald-600 text-white';
+            return `
+            <div class="rounded-2xl bg-white border-2 border-slate-200 overflow-hidden shadow-sm flex flex-col">
+              <div class="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+                <div>
+                  <div class="font-black text-lg">${esc(t.tableLabel)} <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-700 uppercase ml-1">${esc(t.orderType)}</span> ${t.isSupplementary ? '<span class="text-[10px] font-black px-1.5 py-0.5 rounded bg-orange-500 text-white uppercase ml-1">SUPP</span>' : ''}</div>
+                  <div class="text-[11px] text-slate-400">KOT #${t.kotNumber} • ${fmtTime(t.createdAt)}</div>
+                </div>
+                <span class="px-2.5 py-1 rounded-lg font-mono text-sm font-black table-timer ${tCls}" data-start="${t.createdAt}">${fmtElapsed(t.createdAt)}</span>
+              </div>
+              <div class="flex-1 p-3 space-y-2">
+                ${t.items.map((it) => `
+                  <button data-action="kds-toggle-item" data-tid="${t.id}" data-uid="${it.uid}" class="w-full flex items-start gap-2.5 p-2.5 rounded-xl border text-left ${it.done ? 'bg-emerald-50 border-emerald-200 text-slate-400 line-through' : 'bg-slate-50 border-slate-200 text-slate-900'}">
+                    <span class="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs shrink-0 ${it.done ? 'bg-emerald-600 text-white' : 'bg-slate-900 text-white'}">${it.done ? '✓' : `${it.qty}x`}</span>
+                    <div><div class="font-bold text-sm">${esc(it.name)}</div>${it.note ? `<div class="text-[11px] font-extrabold text-amber-800 bg-amber-100 inline-block px-1.5 py-0.5 rounded mt-1">Note: ${esc(it.note)}</div>` : ''}</div>
+                  </button>`).join('')}
+              </div>
+              <div class="p-3 bg-slate-50 border-t border-slate-200">
+                ${t.status === 'active'
+                  ? `<button data-action="kds-status" data-tid="${t.id}" data-status="ready" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold">Mark Ready</button>`
+                  : `<button data-action="kds-status" data-tid="${t.id}" data-status="active" class="w-full py-2.5 rounded-xl bg-slate-700 hover:bg-slate-800 text-white text-sm font-extrabold">Recall Ticket</button>`}
+              </div>
+            </div>`;
+          }).join('')}
+        </div>`}
+      </main>`;
+    }
+
+    // -----------------------------------------------------------------------
+    // RENDER: BACK OFFICE HUB
+    // -----------------------------------------------------------------------
+    function renderBackOffice() {
+      const stats = getReportStats();
+      const outlet = getOutlet();
+      const customersMap = {};
+      const touchCust = (name, phone, amt, ts) => {
+        const n = (name || '').trim();
+        if (!n || n.toLowerCase() === 'walk-in') return;
+        const k = (phone || n).toLowerCase().replace(/\s+/g, '');
+        if (!customersMap[k]) customersMap[k] = { name: n, phone: phone || '-', visits: 0, spent: 0, lastAt: ts };
+        customersMap[k].visits += 1; customersMap[k].spent += amt; if (ts > customersMap[k].lastAt) customersMap[k].lastAt = ts;
+      };
+      state.completedBills.forEach((b) => touchCust(b.customerName, b.customerPhone, b.grandTotal, b.settledAt));
+      Object.values(state.activeOrders).forEach((o) => touchCust(o.customerName, o.customerPhone, computeTotals(o).grandTotal, o.startedAt));
+      const customers = Object.values(customersMap).sort((a, b) => b.spent - a.spent);
+
+      let content = '';
+      if (adminTab === 'expenses') {
+        content = `
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+          <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200"><div class="text-[11px] font-extrabold uppercase text-emerald-800">Cash in Hand</div><div class="text-xl font-black text-emerald-900 mt-1 tabular-nums">${fmtMoney(stats.cashInHand)}</div><div class="text-[11px] text-emerald-700">(Cash + Float) − Cash Exp</div></div>
+          <div class="p-4 rounded-2xl bg-white border border-slate-200"><div class="text-[11px] font-extrabold uppercase text-slate-500">Added Float</div><div class="text-xl font-black mt-1 tabular-nums">${fmtMoney(stats.addedCash)}</div></div>
+          <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200"><div class="text-[11px] font-extrabold uppercase text-rose-700">Cash Expenses</div><div class="text-xl font-black text-rose-800 mt-1 tabular-nums">${fmtMoney(stats.cashExpenses)}</div></div>
+          <div class="p-4 rounded-2xl bg-white border border-slate-200"><div class="text-[11px] font-extrabold uppercase text-slate-500">Total Expenses</div><div class="text-xl font-black mt-1 tabular-nums">${fmtMoney(stats.totalExpenses)}</div><div class="text-[11px] text-slate-500">Net Profit: ${fmtMoney(stats.netProfit)}</div></div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="space-y-4">
+            <form id="bo-expense-form" class="bg-white p-4 rounded-2xl border border-slate-200 space-y-2.5 text-xs">
+              <h3 class="font-black text-sm">Record Expense</h3>
+              <select name="category" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold bg-white">${EXPENSE_CATEGORIES.map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+              <div class="grid grid-cols-2 gap-2">
+                <input name="amount" type="number" step="0.5" required placeholder="Amount (AED)" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" />
+                <select name="mode" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold bg-white"><option>Cash</option><option>Card</option><option>UPI</option></select>
+              </div>
+              <input name="note" type="text" placeholder="Note / Supplier" class="w-full px-3 py-2 border border-slate-300 rounded-xl" />
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold">+ Save Expense</button>
+            </form>
+            <form id="bo-cashin-form" class="bg-white p-4 rounded-2xl border border-slate-200 space-y-2.5 text-xs">
+              <h3 class="font-black text-sm">Add Cash to Drawer (Float)</h3>
+              <input name="amount" type="number" step="0.5" required placeholder="Amount (AED)" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" />
+              <input name="note" type="text" value="Added Cash to Drawer" class="w-full px-3 py-2 border border-slate-300 rounded-xl" />
+              <button type="submit" class="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold">+ Add Drawer Cash</button>
+            </form>
+          </div>
+          <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div class="flex items-center justify-between p-4 border-b border-slate-100">
+              <h3 class="font-extrabold text-sm">Expense Ledger (${(state.expenses || []).length})</h3>
+              <div class="flex gap-1">${['All', 'Cash', 'Card', 'UPI'].map((m) => `<button data-action="exp-filter" data-mode="${m}" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${expenseFilter === m ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}">${m}</button>`).join('')}</div>
+            </div>
+            <div class="overflow-x-auto max-h-96 overflow-y-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-slate-50 border-b font-extrabold text-slate-600"><tr><th class="px-4 py-2.5">Time</th><th class="px-4 py-2.5">Category</th><th class="px-4 py-2.5">Note</th><th class="px-4 py-2.5">Mode</th><th class="px-4 py-2.5 text-right">Amount</th><th class="px-4 py-2.5 text-right">Del</th></tr></thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${(state.expenses || []).filter((x) => expenseFilter === 'All' || x.mode === expenseFilter).map((ex) => `
+                  <tr class="hover:bg-slate-50"><td class="px-4 py-2.5 text-slate-500">${fmtTime(ex.createdAt)}</td><td class="px-4 py-2.5 font-bold">${esc(ex.category)}</td><td class="px-4 py-2.5 text-slate-600">${esc(ex.note)}</td><td class="px-4 py-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100">${esc(ex.mode)}</span></td><td class="px-4 py-2.5 text-right font-black text-rose-700 tabular-nums">${fmtMoney(ex.amount)}</td><td class="px-4 py-2.5 text-right"><button data-action="del-exp" data-id="${ex.id}" class="text-slate-400 hover:text-rose-600 font-bold">✕</button></td></tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>`;
+      } else if (adminTab === 'menu') {
+        content = `
+        <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-50 border-b font-extrabold text-slate-600 uppercase"><tr><th class="px-4 py-3">Code</th><th class="px-4 py-3">Item</th><th class="px-4 py-3">Category</th><th class="px-4 py-3">Diet</th><th class="px-4 py-3 text-right">Price</th><th class="px-4 py-3 text-center">Stock</th><th class="px-4 py-3 text-right">Actions</th></tr></thead>
+            <tbody class="divide-y divide-slate-100">
+              ${state.menu.map((m) => `<tr class="hover:bg-slate-50"><td class="px-4 py-2.5 font-mono font-bold">${esc(m.code)}</td><td class="px-4 py-2.5 font-bold text-slate-900">${esc(m.name)}</td><td class="px-4 py-2.5 text-slate-600">${esc(m.category)}</td><td class="px-4 py-2.5">${dietDotHtml(m.diet)}</td><td class="px-4 py-2.5 text-right font-black text-emerald-700 tabular-nums">${fmtMoney(m.price)}</td><td class="px-4 py-2.5 text-center"><button data-action="toggle-stock" data-id="${m.id}" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${m.inStock ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}">${m.inStock ? 'In Stock' : 'Out'}</button></td><td class="px-4 py-2.5 text-right"><button data-action="edit-menu-item" data-id="${m.id}" class="px-2 py-1 rounded bg-slate-100 font-bold mr-1">Edit</button><button data-action="del-menu-item" data-id="${m.id}" class="px-2 py-1 rounded bg-rose-50 text-rose-700 font-bold">Del</button></td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>`;
+      } else if (adminTab === 'inventory') {
+        content = `
+        <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-50 border-b font-extrabold text-slate-600 uppercase"><tr><th class="px-4 py-3">Raw Material</th><th class="px-4 py-3 text-right">Stock</th><th class="px-4 py-3 text-right">Min Level</th><th class="px-4 py-3 text-center">Status</th><th class="px-4 py-3 text-right">Adjust</th></tr></thead>
+            <tbody class="divide-y divide-slate-100">
+              ${state.inventory.map((r) => `<tr class="hover:bg-slate-50"><td class="px-4 py-3 font-bold">${esc(r.name)}</td><td class="px-4 py-3 text-right font-black tabular-nums">${r.stock.toFixed(2).replace(/\.00$/, '')} ${esc(r.unit)}</td><td class="px-4 py-3 text-right text-slate-500">${r.minStock} ${esc(r.unit)}</td><td class="px-4 py-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${r.stock <= r.minStock ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">${r.stock <= r.minStock ? 'Low Stock' : 'Healthy'}</span></td><td class="px-4 py-3 text-right space-x-1"><button data-action="adj-inv" data-id="${r.id}" data-delta="-1" class="px-2 py-1 rounded bg-slate-100 font-bold">−1</button><button data-action="adj-inv" data-id="${r.id}" data-delta="1" class="px-2 py-1 rounded bg-emerald-100 text-emerald-800 font-bold">+1</button><button data-action="adj-inv" data-id="${r.id}" data-delta="5" class="px-2 py-1 rounded bg-emerald-600 text-white font-bold">+5</button></td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>`;
+      } else if (adminTab === 'customers') {
+        content = `
+        <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-slate-50 border-b font-extrabold text-slate-600 uppercase"><tr><th class="px-4 py-3">Customer</th><th class="px-4 py-3">Phone</th><th class="px-4 py-3 text-center">Orders</th><th class="px-4 py-3 text-right">Total Spend</th><th class="px-4 py-3 text-right">Last Visit</th></tr></thead>
+            <tbody class="divide-y divide-slate-100">
+              ${customers.length ? customers.map((c) => `<tr><td class="px-4 py-3 font-bold">${esc(c.name)}</td><td class="px-4 py-3 text-slate-600">${esc(c.phone)}</td><td class="px-4 py-3 text-center font-bold">${c.visits}</td><td class="px-4 py-3 text-right font-black text-emerald-700">${fmtMoney(c.spent)}</td><td class="px-4 py-3 text-right text-slate-500">${fmtTime(c.lastAt)}</td></tr>`).join('') : `<tr><td colspan="5" class="px-4 py-8 text-center text-slate-400">No named customers yet.</td></tr>`}
+            </tbody>
+          </table>
+        </div>`;
+      } else if (adminTab === 'staff') {
+        content = `
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <form id="bo-staff-form" class="bg-white p-4 rounded-2xl border border-slate-200 space-y-2.5 text-xs h-fit">
+            <h3 class="font-black text-sm">Add Staff Member</h3>
+            <input name="name" required placeholder="Full Name" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" />
+            <input name="role" placeholder="Role (Chef, Cashier, Helper)" value="Helper" class="w-full px-3 py-2 border border-slate-300 rounded-xl" />
+            <input name="phone" placeholder="Phone" class="w-full px-3 py-2 border border-slate-300 rounded-xl" />
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-extrabold">+ Add Staff</button>
+          </form>
+          <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div class="flex items-center justify-between p-4 border-b"><h3 class="font-extrabold text-sm">Staff Attendance</h3><button data-action="staff-all-present" class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-bold">Mark All Present</button></div>
+            <div class="divide-y divide-slate-100">
+              ${(state.staff || []).map((st) => `<div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3"><div><div class="font-bold text-sm">${esc(st.name)}</div><div class="text-[11px] text-slate-500">${esc(st.role)} • ${esc(st.phone || '')}</div></div><div class="flex items-center gap-1">${['Present', 'Off', 'Absent'].map((s) => `<button data-action="staff-status" data-id="${st.id}" data-status="${s}" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${st.status === s ? (s === 'Present' ? 'bg-emerald-600 text-white' : s === 'Off' ? 'bg-amber-500 text-slate-950' : 'bg-rose-600 text-white') : 'bg-slate-100 text-slate-600'}">${s}</button>`).join('')}<button data-action="del-staff" data-id="${st.id}" class="ml-1 text-slate-400 hover:text-rose-600 font-bold">✕</button></div></div>`).join('')}
+            </div>
+          </div>
+        </div>`;
+      } else if (adminTab === 'tables') {
+        content = `
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <form id="bo-table-form" class="bg-white p-4 rounded-2xl border border-slate-200 space-y-2.5 text-xs h-fit">
+            <h3 class="font-black text-sm">Add Dining Table</h3>
+            <input name="label" required placeholder="Label (e.g. T7, V1)" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold uppercase" />
+            <div class="grid grid-cols-2 gap-2">
+              <select name="section" class="px-3 py-2 border border-slate-300 rounded-xl font-bold bg-white"><option>Main Hall</option><option>Family</option><option>Outdoor</option></select>
+              <input name="seats" type="number" min="1" max="20" value="4" class="px-3 py-2 border border-slate-300 rounded-xl font-bold" />
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-extrabold">+ Add Table</button>
+          </form>
+          <div class="lg:col-span-2 grid grid-cols-2 sm:grid-cols-3 gap-2.5 h-fit">
+            ${state.tables.map((t) => `<div class="p-3 rounded-xl bg-white border border-slate-200 flex items-center justify-between"><div><div class="font-black text-sm">${esc(t.label)}</div><div class="text-[11px] text-slate-500">${esc(t.section)} • ${t.seats} seats</div></div>${!state.activeOrders[t.id] ? `<button data-action="del-table" data-id="${t.id}" class="text-slate-400 hover:text-rose-600 font-bold">✕</button>` : `<span class="text-[10px] font-bold text-orange-600">Busy</span>`}</div>`).join('')}
+          </div>
+        </div>`;
+      } else if (adminTab === 'settings') {
+        content = `
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <form id="bo-outlet-form" class="bg-white p-5 rounded-2xl border border-slate-200 space-y-3 text-xs">
+            <h3 class="font-black text-base">Outlet &amp; Receipt Settings</h3>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="font-bold block mb-1">Restaurant Name</label><input name="name" value="${esc(outlet.name)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" /></div>
+              <div><label class="font-bold block mb-1">Branch Name</label><input name="branch" value="${esc(outlet.branch)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" /></div>
+              <div><label class="font-bold block mb-1">Phone</label><input name="phone" value="${esc(outlet.phone)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" /></div>
+              <div><label class="font-bold block mb-1">TRN / GST No.</label><input name="trn" value="${esc(outlet.trn)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" /></div>
+            </div>
+            <div><label class="font-bold block mb-1">Address (on 80mm bill)</label><input name="address" value="${esc(outlet.address)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" /></div>
+            <div><label class="font-bold block mb-1">Default Tax</label><select name="taxPresetId" class="px-3 py-2 border border-slate-300 rounded-xl font-bold bg-white">${TAX_PRESETS.map((t) => `<option value="${t.id}" ${t.id === state.taxPresetId ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select></div>
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-extrabold">Save Outlet Settings</button>
+          </form>
+
+          <form id="bo-security-form" class="bg-white p-5 rounded-2xl border border-slate-200 space-y-3 text-xs h-fit">
+            <h3 class="font-black text-base">Login &amp; Password Settings</h3>
+            <p class="text-slate-500">Update credentials for both POS Cashier and Back Office Admin logins.</p>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div><label class="font-bold block mb-1">Admin Username</label><input name="adminUser" required value="${esc(state.auth.adminUser)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" /></div>
+              <div><label class="font-bold block mb-1">Admin Password</label><input name="adminPass" required value="${esc(state.auth.adminPass)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" /></div>
+              <div><label class="font-bold block mb-1">Cashier Username</label><input name="cashierUser" required value="${esc(state.auth.cashierUser)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" /></div>
+              <div><label class="font-bold block mb-1">Cashier PIN / Pass</label><input name="cashierPass" required value="${esc(state.auth.cashierPass)}" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold" /></div>
+            </div>
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-orange-600 text-white font-extrabold">Update Login Passwords</button>
+          </form>
+        </div>`;
+      }
+
+      return `
+      <main class="p-4 max-w-7xl mx-auto space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 class="text-xl font-black">Back Office</h1>
+            <p class="text-xs text-slate-500">Expenses, Cash Drawer, Menu, Inventory, CRM, Staff, Tables &amp; Security Settings</p>
+          </div>
+          <div class="flex gap-2">
+            ${adminTab === 'expenses' ? `<button data-action="export-exp-csv" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold">Export Expenses CSV</button>` : ''}
+            ${adminTab === 'menu' ? `<button data-action="new-menu-item" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">+ Add Item</button>` : ''}
+          </div>
+        </div>
+        <div class="flex gap-1.5 overflow-x-auto bg-white p-1.5 rounded-2xl border border-slate-200">
+          ${[
+            { id: 'expenses', label: 'Expenses & Cash' },
+            { id: 'menu', label: `Menu (${state.menu.length})` },
+            { id: 'inventory', label: 'Inventory' },
+            { id: 'customers', label: `Customers (${customers.length})` },
+            { id: 'staff', label: 'Staff & Attendance' },
+            { id: 'tables', label: `Tables (${state.tables.length})` },
+            { id: 'settings', label: 'Settings & Password' },
+          ].map((t) => `<button data-action="bo-tab" data-tab="${t.id}" class="px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 ${adminTab === t.id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}">${t.label}</button>`).join('')}
+        </div>
+        ${content}
+      </main>`;
+    }
+
+    // -----------------------------------------------------------------------
+    // RENDER: REPORTS SCREEN
+    // -----------------------------------------------------------------------
+    function renderReports() {
+      const s = getReportStats();
+      const q = billSearch.trim().toLowerCase();
+      const bills = state.completedBills.filter((b) => !q || b.billNo.toLowerCase().includes(q) || b.customerName.toLowerCase().includes(q) || b.paymentMode.toLowerCase().includes(q));
+      return `
+      <main class="p-4 max-w-7xl mx-auto space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div><h1 class="text-xl font-black">Sales Dashboard &amp; Day-End Reports</h1><p class="text-xs text-slate-500">${esc(getOutlet().name)} — ${esc(getOutlet().branch)}</p></div>
+          <div class="flex flex-wrap gap-2">
+            <button data-action="export-sales-csv" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">Export CSV</button>
+            <button data-action="open-modal" data-modal="dayend" class="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold">Day-End Z-Report (PDF)</button>
+            <button data-action="restore-demo" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-bold">Restore Demo</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200"><div class="text-[11px] font-extrabold uppercase text-slate-500">Total Sales Today</div><div class="text-2xl font-black text-emerald-700 mt-1 tabular-nums">${fmtMoney(s.totalSales)}</div><div class="text-[11px] text-slate-500">${s.count} settled bills</div></div>
+          <div class="p-4 rounded-2xl bg-indigo-50 border border-indigo-200"><div class="text-[11px] font-extrabold uppercase text-slate-500">Avg Order Value</div><div class="text-2xl font-black text-indigo-700 mt-1 tabular-nums">${fmtMoney(s.avg)}</div><div class="text-[11px] text-slate-500">Tax: ${fmtMoney(s.totalTax)}</div></div>
+          <div class="p-4 rounded-2xl bg-white border border-slate-200"><div class="text-[11px] font-extrabold uppercase text-slate-500">Cash in Hand (Net)</div><div class="text-2xl font-black text-slate-900 mt-1 tabular-nums">${fmtMoney(s.cashInHand)}</div><div class="text-[11px] text-slate-500">Card: ${fmtMoney(s.byPayment.Card)} • UPI: ${fmtMoney(s.byPayment.UPI)}</div></div>
+          <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200"><div class="text-[11px] font-extrabold uppercase text-slate-500">Expenses / Net Profit</div><div class="text-2xl font-black text-rose-700 mt-1 tabular-nums">${fmtMoney(s.totalExpenses)}</div><div class="text-[11px] text-slate-600 font-bold">Profit: ${fmtMoney(s.netProfit)}</div></div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 lg:col-span-2"><h2 class="font-extrabold text-sm mb-2">Hourly Sales Trend (AED)</h2><div class="relative h-60"><canvas id="chart-hourly"></canvas></div></div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200"><h2 class="font-extrabold text-sm mb-2">Order Type Breakdown</h2><div class="relative h-60"><canvas id="chart-types"></canvas></div></div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200"><h2 class="font-extrabold text-sm mb-2">Top-Selling Items</h2><div class="relative h-60"><canvas id="chart-items"></canvas></div></div>
+          <div class="bg-white rounded-2xl border border-slate-200 lg:col-span-2 overflow-hidden">
+            <div class="p-3 border-b flex items-center justify-between gap-2"><h2 class="font-extrabold text-sm">Settled Bills</h2><input id="bill-search" value="${esc(billSearch)}" placeholder="Filter bill / customer..." class="px-3 py-1.5 text-xs bg-slate-100 rounded-lg border border-slate-200 outline-none" /></div>
+            <div class="overflow-x-auto max-h-64 overflow-y-auto">
+              <table class="w-full text-xs text-left"><thead class="bg-slate-50 border-b font-extrabold text-slate-600"><tr><th class="px-3 py-2">Bill #</th><th class="px-3 py-2">Time</th><th class="px-3 py-2">Table</th><th class="px-3 py-2">Customer</th><th class="px-3 py-2">Mode</th><th class="px-3 py-2 text-right">Total</th><th class="px-3 py-2 text-right">View</th></tr></thead>
+              <tbody class="divide-y divide-slate-100">${bills.map((b) => `<tr class="hover:bg-slate-50"><td class="px-3 py-2 font-mono font-bold">${esc(b.billNo)}</td><td class="px-3 py-2 text-slate-500">${fmtTime(b.settledAt)}</td><td class="px-3 py-2 font-semibold">${esc(b.tableLabel)}</td><td class="px-3 py-2">${esc(b.customerName)}</td><td class="px-3 py-2"><span class="px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-bold">${esc(b.paymentMode)}</span></td><td class="px-3 py-2 text-right font-black text-emerald-700">${fmtMoney(b.grandTotal)}</td><td class="px-3 py-2 text-right"><button data-action="view-bill" data-billno="${b.billNo}" class="px-2 py-1 rounded bg-slate-100 font-bold">Bill</button></td></tr>`).join('')}</tbody></table>
+            </div>
+          </div>
+        </div>
+      </main>`;
+    }
+
+    function initCharts() {
+      charts.forEach((c) => { try { c.destroy(); } catch {} });
+      charts = [];
+      if (activeNav !== 'reports' || typeof Chart === 'undefined') return;
+      const s = getReportStats();
+      const ch1 = document.getElementById('chart-hourly');
+      if (ch1) charts.push(new Chart(ch1, { type: 'line', data: { labels: s.hourlyArr.map((x) => x[0]), datasets: [{ label: 'Sales (AED)', data: s.hourlyArr.map((x) => +x[1].toFixed(2)), borderColor: '#059669', backgroundColor: 'rgba(16,185,129,0.18)', fill: true, tension: 0.35 }] }, options: { responsive: true, maintainAspectRatio: false } }));
+      const ch2 = document.getElementById('chart-types');
+      if (ch2) charts.push(new Chart(ch2, { type: 'doughnut', data: { labels: ['Dine-In', 'Takeaway', 'Delivery', 'Quick Bill'], datasets: [{ data: [s.byType['dine-in'], s.byType.takeaway, s.byType.delivery, s.byType['quick-bill']], backgroundColor: ['#10b981', '#3b82f6', '#f97316', '#8b5cf6'] }] }, options: { responsive: true, maintainAspectRatio: false } }));
+      const ch3 = document.getElementById('chart-items');
+      if (ch3) charts.push(new Chart(ch3, { type: 'bar', data: { labels: s.topItems.map((x) => x.name.slice(0, 16)), datasets: [{ label: 'Revenue (AED)', data: s.topItems.map((x) => +x.revenue.toFixed(2)), backgroundColor: '#ea580c', borderRadius: 6 }] }, options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false } }));
+    }
+
+    // -----------------------------------------------------------------------
+    // RENDER: MODALS
+    // -----------------------------------------------------------------------
+    function renderModal() {
+      const root = document.getElementById('modal-root');
+      if (!activeModal) { root.innerHTML = ''; return; }
+      const ord = getCurrentOrder();
+      const totals = computeTotals(ord);
+      const outlet = getOutlet();
+      const stats = getReportStats();
+
+      let html = '';
+      if (activeModal === 'adminGate') {
+        html = `
+        <div class="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4">
+          <form id="admin-gate-form" class="bg-white rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
+            <div class="px-5 py-3.5 bg-slate-900 text-white flex justify-between items-center"><span class="font-black text-sm">Admin Password Required</span><button type="button" data-action="close-modal">✕</button></div>
+            <div class="p-5 space-y-3 text-xs">
+              <p class="text-slate-600">Enter Back Office password to access settings, expenses, menu &amp; staff.</p>
+              <input name="password" type="password" required autofocus placeholder="Admin password (demo: ${esc(state.auth.adminPass)})" class="w-full px-3 py-2.5 text-sm border border-slate-300 rounded-xl font-bold outline-none focus:border-orange-500" />
+              <div class="flex justify-end gap-2"><button type="button" data-action="close-modal" class="px-4 py-2 rounded-xl border font-bold">Cancel</button><button type="submit" class="px-5 py-2 rounded-xl bg-orange-600 text-white font-extrabold">Unlock Back Office</button></div>
+            </div>
+          </form>
+        </div>`;
+      } else if (activeModal === 'expense') {
+        html = `
+        <div class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <form id="quick-expense-form" class="bg-white rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div class="px-5 py-3.5 bg-rose-600 text-white flex justify-between items-center"><div><div class="font-black text-sm">Quick Expense Entry</div><div class="text-[11px] text-rose-100">Cash in Hand: ${fmtMoney(stats.cashInHand)}</div></div><button type="button" data-action="close-modal">✕</button></div>
+            <div class="p-5 space-y-3 text-xs">
+              <select name="category" class="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold bg-white">${EXPENSE_CATEGORIES.map((c) => `<option>${esc(c)}</option>`).join('')}</select>
+              <div class="grid grid-cols-2 gap-2">
+                <input name="amount" type="number" step="0.5" required autofocus placeholder="Amount (AED)" class="w-full px-3 py-2 text-base font-black border border-slate-300 rounded-xl" />
+                <select name="mode" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl font-bold bg-white"><option value="Cash">Cash Drawer</option><option value="Card">Card</option><option value="UPI">Wallet/UPI</option></select>
+              </div>
+              <input name="note" type="text" placeholder="Note / Description" class="w-full px-3 py-2 border border-slate-300 rounded-xl" />
+              <div class="flex gap-2"><button type="button" data-action="close-modal" class="px-3 py-2.5 rounded-xl bg-slate-100 font-bold">Cancel</button><button type="submit" class="flex-1 py-2.5 rounded-xl bg-rose-600 text-white font-extrabold">Save Expense</button></div>
+            </div>
+          </form>
+        </div>`;
+      } else if (activeModal === 'note') {
+        const it = ord.items.find((x) => x.uid === modalPayload);
+        if (!it) { activeModal = null; root.innerHTML = ''; return; }
+        html = `
+        <div class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <form id="note-form" class="bg-white rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div class="px-4 py-3 bg-slate-900 text-white flex justify-between"><span class="font-bold text-sm">Note: ${esc(it.name)}</span><button type="button" data-action="close-modal">✕</button></div>
+            <div class="p-4 space-y-3">
+              <div class="flex flex-wrap gap-1.5">${QUICK_MODIFIERS.map((m) => `<button type="button" data-action="append-note" data-text="${esc(m)}" class="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold">+ ${esc(m)}</button>`).join('')}</div>
+              <textarea id="note-textarea" rows="2" class="w-full p-2.5 text-sm border border-slate-300 rounded-xl">${esc(it.note || '')}</textarea>
+              <div class="flex justify-end gap-2"><button type="button" data-action="clear-note" class="px-3 py-2 rounded-xl text-rose-600 text-xs font-bold">Clear</button><button type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">Save Note</button></div>
+            </div>
+          </form>
+        </div>`;
+      } else if (activeModal === 'settle') {
+        html = `
+        <div class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <form id="settle-form" class="bg-white rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div class="px-5 py-3.5 bg-slate-900 text-white flex justify-between"><div><div class="font-black text-base">Settle &amp; Print Bill</div><div class="text-xs text-slate-400">${orderType === 'dine-in' ? `Table ${esc(selectedTableId)}` : esc(orderType.toUpperCase())}</div></div><button type="button" data-action="close-modal">✕</button></div>
+            <div class="p-5 space-y-3 text-xs">
+              <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex justify-between items-center"><span class="font-extrabold uppercase text-emerald-800">Amount Payable</span><span class="text-2xl font-black text-emerald-700 tabular-nums">${fmtMoney(totals.grandTotal)}</span></div>
+              <div><label class="font-bold block mb-1">Payment Mode</label><select id="settle-mode" name="mode" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl font-black text-sm bg-white"><option value="Cash">Cash</option><option value="Card">Card</option><option value="UPI">Digital Wallet / UPI</option><option value="Split">Split (Cash + Card)</option></select></div>
+              <div id="settle-cash-box" class="space-y-1.5"><label class="font-bold block">Cash Received (AED)</label><input id="cash-recv" name="cashRecv" type="number" step="0.5" value="${totals.grandTotal}" class="w-full px-3 py-2 text-lg font-black border border-slate-300 rounded-xl tabular-nums" /><div class="flex justify-between p-2 rounded bg-slate-100 font-bold"><span>Change</span><span id="cash-change">AED 0.00</span></div></div>
+              <div id="settle-split-box" class="hidden space-y-2"><div class="flex justify-between items-center"><label class="font-bold">Cash (AED)</label><input name="splitCash" type="number" step="0.5" value="${Math.floor(totals.grandTotal / 2)}" class="w-28 px-2 py-1.5 border rounded-lg text-right font-bold" /></div><div class="flex justify-between items-center"><label class="font-bold">Card (AED)</label><input name="splitCard" type="number" step="0.5" value="${(totals.grandTotal - Math.floor(totals.grandTotal / 2)).toFixed(2)}" class="w-28 px-2 py-1.5 border rounded-lg text-right font-bold" /></div></div>
+              <button type="submit" class="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm">Complete Payment &amp; Print 80mm Bill</button>
+            </div>
+          </form>
+        </div>`;
+      } else if (activeModal === 'split') {
+        const ways = modalPayload || 2;
+        html = `
+        <div class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div class="bg-white rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
+            <div class="px-5 py-3 bg-indigo-700 text-white flex justify-between"><span class="font-black text-sm">Split Bill Calculator</span><button data-action="close-modal">✕</button></div>
+            <div class="p-5 space-y-4 text-center">
+              <div class="flex items-center justify-between text-xs font-bold"><span>Split Ways</span><div class="flex items-center gap-2"><button data-action="split-ways" data-w="${Math.max(2, ways - 1)}" class="w-8 h-8 rounded-lg bg-slate-100 font-black">−</button><span class="text-lg font-black w-6">${ways}</span><button data-action="split-ways" data-w="${Math.min(12, ways + 1)}" class="w-8 h-8 rounded-lg bg-slate-100 font-black">+</button></div></div>
+              <div class="p-4 rounded-xl bg-indigo-50 border border-indigo-200"><div class="text-xs font-bold text-indigo-700 uppercase">Per Person</div><div class="text-3xl font-black text-indigo-900 mt-1 tabular-nums">${fmtMoney(totals.grandTotal / ways)}</div></div>
+              <button data-action="open-settle" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">Proceed to Settle</button>
+            </div>
+          </div>
+        </div>`;
+      } else if (activeModal === 'receipt') {
+        const { type, data } = modalPayload;
+        const inner = type === 'kot' ? `
+          <div class="text-center border-b-2 border-dashed border-black pb-2 mb-2"><div class="text-base font-black">${data.isSupplementary ? 'SUPPLEMENTARY KOT' : 'KITCHEN ORDER TICKET'}</div><div class="text-xs font-bold">KOT #${data.kotNumber}</div></div>
+          <div class="flex justify-between font-bold text-sm mb-1"><span>${esc(data.tableLabel)}</span><span class="uppercase">${esc(data.orderType)}</span></div>
+          <div class="text-[11px] font-bold mb-2">${fmtDateTime(data.createdAt)}</div>
+          <div class="border-t-2 border-b-2 border-dashed border-black py-2 space-y-1.5">${data.items.map((it) => `<div class="font-bold text-sm">${it.qty} x ${esc(it.name)}${it.note ? `<div class="text-[11px] pl-4 font-black">** ${esc(it.note)} **</div>` : ''}</div>`).join('')}</div>
+          <div class="text-center text-[11px] font-bold mt-2">${esc(outlet.name)} — ${esc(outlet.branch)}</div>` : `
+          <div class="text-center border-b-2 border-dashed border-black pb-2 mb-2"><div class="text-base font-black">${esc(outlet.name.toUpperCase())}</div><div class="text-[11px] font-bold">${esc(outlet.branch)}</div><div class="text-[10px] font-bold">${esc(outlet.address)}</div><div class="text-[10px] font-bold">Tel: ${esc(outlet.phone)} | TRN: ${esc(outlet.trn)}</div></div>
+          <div class="text-[11px] font-bold mb-2"><div class="flex justify-between"><span>Bill: ${esc(data.billNo)}</span><span>${esc(data.tableLabel)}</span></div><div class="flex justify-between"><span>${fmtDateTime(data.settledAt)}</span><span class="uppercase">${esc(data.orderType)}</span></div><div>Cust: ${esc(data.customerName)}</div></div>
+          <div class="border-t-2 border-b-2 border-dashed border-black py-1.5 mb-2">${data.items.map((it) => `<div class="flex justify-between font-bold text-[11px] py-0.5"><span class="pr-2 truncate max-w-[175px]">${esc(it.name)}</span><span>${it.qty}  ${(it.price * it.qty).toFixed(2)}</span></div>`).join('')}</div>
+          <div class="space-y-0.5 text-[11px] font-bold">
+            <div class="flex justify-between"><span>Subtotal</span><span>${data.subtotal.toFixed(2)}</span></div>
+            ${data.discount > 0 ? `<div class="flex justify-between"><span>Discount</span><span>-${data.discount.toFixed(2)}</span></div>` : ''}
+            <div class="flex justify-between"><span>${esc(data.taxLabel)}</span><span>${data.tax.toFixed(2)}</span></div>
+            ${data.charge > 0 ? `<div class="flex justify-between"><span>Delivery/Pkg</span><span>${data.charge.toFixed(2)}</span></div>` : ''}
+            <div class="flex justify-between text-base font-black border-t-2 border-black pt-1 mt-1"><span>TOTAL</span><span>AED ${data.grandTotal.toFixed(2)}</span></div>
+            <div class="flex justify-between"><span>Paid via:</span><span>${esc(data.paymentMode)}</span></div>
+          </div>
+          <div class="mt-3 pt-2 border-t border-dashed border-black text-center">${qrSvg(`${data.billNo}|AED${data.grandTotal.toFixed(2)}`)}<div class="text-[10px] font-bold mt-1">THANK YOU! VISIT AGAIN</div></div>`;
+        const waText = type === 'bill' ? encodeURIComponent(`*${outlet.name}*\nBill: ${data.billNo}\nTotal: AED ${data.grandTotal.toFixed(2)}\nPaid via: ${data.paymentMode}\nThank you!`) : '';
+        const waPhone = type === 'bill' ? (data.customerPhone || '').replace(/[^\d]/g, '') : '';
+        html = `
+        <div class="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4 overflow-y-auto">
+          <div class="bg-slate-200 rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
+            <div class="px-4 py-2.5 bg-slate-900 text-white flex justify-between"><span class="text-xs font-extrabold uppercase">80mm Thermal ${type === 'kot' ? 'KOT' : 'Bill'}</span><button data-action="close-modal">✕</button></div>
+            <div class="p-4 flex justify-center"><div id="thermal-print-area" class="bg-white text-black font-mono text-[12px] leading-tight p-4 w-[302px] border border-slate-300 shadow">${inner}</div></div>
+            <div class="p-3 bg-white border-t flex gap-2">
+              <button data-action="print-now" class="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold">Print 80mm</button>
+              ${type === 'bill' ? `<a href="https://wa.me/${waPhone}?text=${waText}" target="_blank" rel="noreferrer" class="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold text-center">WhatsApp Bill</a>` : ''}
+            </div>
+          </div>
+        </div>`;
+      } else if (activeModal === 'item') {
+        const it = modalPayload || { id: 'new', code: `FM${state.menu.length + 1}`, name: '', category: 'momos', price: '', diet: 'veg', inStock: true };
+        html = `
+        <div class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <form id="menu-item-form" class="bg-white rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div class="px-5 py-3 bg-slate-900 text-white flex justify-between"><span class="font-black text-sm">${it.id === 'new' ? 'Add Menu Item' : 'Edit Menu Item'}</span><button type="button" data-action="close-modal">✕</button></div>
+            <div class="p-5 space-y-3 text-xs">
+              <input type="hidden" name="id" value="${esc(it.id)}" />
+              <div class="grid grid-cols-3 gap-2">
+                <input name="code" required value="${esc(it.code)}" placeholder="Code" class="px-3 py-2 border border-slate-300 rounded-xl font-bold uppercase" />
+                <input name="name" required value="${esc(it.name)}" placeholder="Item Name" class="col-span-2 px-3 py-2 border border-slate-300 rounded-xl font-bold" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <select name="category" class="px-3 py-2 border border-slate-300 rounded-xl font-bold bg-white">${CATEGORIES.filter((c) => c.id !== 'all').map((c) => `<option value="${c.id}" ${c.id === it.category ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+                <input name="price" type="number" step="0.5" required value="${esc(it.price)}" placeholder="Price (AED)" class="px-3 py-2 border border-slate-300 rounded-xl font-bold" />
+              </div>
+              <div class="flex items-center justify-between">
+                <select name="diet" class="px-3 py-2 border border-slate-300 rounded-xl font-bold bg-white"><option value="veg" ${it.diet === 'veg' ? 'selected' : ''}>Veg</option><option value="egg" ${it.diet === 'egg' ? 'selected' : ''}>Egg</option><option value="nonveg" ${it.diet === 'nonveg' ? 'selected' : ''}>Non-Veg</option></select>
+                <label class="font-bold flex items-center gap-1.5"><input type="checkbox" name="inStock" ${it.inStock ? 'checked' : ''} /> In Stock</label>
+              </div>
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-extrabold">Save Item</button>
+            </div>
+          </form>
+        </div>`;
+      } else if (activeModal === 'dayend') {
+        html = `
+        <div class="fixed inset-0 z-50 bg-slate-900/70 flex items-center justify-center p-4">
+          <div class="bg-white rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div class="px-5 py-3 bg-slate-900 text-white flex justify-between"><span class="font-black text-sm">Day-End Z-Report</span><button data-action="close-modal">✕</button></div>
+            <div id="thermal-print-area" class="p-5 font-mono text-xs space-y-2 text-black">
+              <div class="text-center border-b-2 border-dashed border-black pb-2"><div class="font-black text-base">${esc(outlet.name.toUpperCase())}</div><div class="font-bold">${esc(outlet.branch)}</div><div class="font-bold mt-1">DAY-END CLOSING REPORT</div><div>${fmtDateTime(Date.now())}</div></div>
+              <div class="font-bold border-b-2 border-dashed border-black pb-2 space-y-1">
+                <div class="flex justify-between"><span>Settled Bills</span><span>${stats.count}</span></div>
+                <div class="flex justify-between"><span>Tax Collected</span><span>${fmtMoney(stats.totalTax)}</span></div>
+                <div class="flex justify-between text-sm font-black"><span>GROSS SALES</span><span>${fmtMoney(stats.totalSales)}</span></div>
+              </div>
+              <div class="font-bold border-b-2 border-dashed border-black pb-2 space-y-1">
+                <div class="flex justify-between"><span>Cash Sales</span><span>${fmtMoney(stats.byPayment.Cash)}</span></div>
+                <div class="flex justify-between"><span>Card Sales</span><span>${fmtMoney(stats.byPayment.Card)}</span></div>
+                <div class="flex justify-between"><span>Wallet / UPI</span><span>${fmtMoney(stats.byPayment.UPI)}</span></div>
+              </div>
+              <div class="font-bold space-y-1">
+                <div class="flex justify-between"><span>Added Float</span><span>${fmtMoney(stats.addedCash)}</span></div>
+                <div class="flex justify-between"><span>Cash Expenses</span><span>−${fmtMoney(stats.cashExpenses)}</span></div>
+                <div class="flex justify-between text-sm font-black"><span>CASH IN HAND</span><span>${fmtMoney(stats.cashInHand)}</span></div>
+                <div class="flex justify-between text-sm font-black"><span>NET PROFIT</span><span>${fmtMoney(stats.netProfit)}</span></div>
+              </div>
+            </div>
+            <div class="p-3 bg-slate-50 border-t flex flex-wrap gap-2">
+              <button data-action="print-now" class="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-extrabold">Print / Save PDF</button>
+              <button data-action="export-sales-csv" class="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">Export CSV</button>
+              <button data-action="reset-day" class="w-full py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-bold">${modalPayload === 'confirm' ? 'CLICK AGAIN TO CONFIRM RESET DAY' : 'Close Shift & Reset Day'}</button>
+            </div>
+          </div>
+        </div>`;
+      } else if (activeModal === 'shortcuts') {
+        html = `
+        <div class="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div class="bg-white rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden">
+            <div class="px-4 py-3 bg-slate-900 text-white flex justify-between"><span class="font-black text-sm">Cashier Shortcuts</span><button data-action="close-modal">✕</button></div>
+            <div class="p-4 space-y-2 text-xs font-bold">
+              ${[['F2 or /', 'Focus Quick Search'], ['Enter', 'Add top matched item'], ['F7', 'Save Order'], ['F8', 'Save & Print KOT'], ['F9', 'Settle & Print Bill'], ['Esc', 'Close modal']].map(([k, d]) => `<div class="flex justify-between py-1.5 border-b border-slate-100"><span class="text-slate-600">${d}</span><kbd class="px-2 py-0.5 rounded bg-slate-100 border font-mono">${k}</kbd></div>`).join('')}
+            </div>
+          </div>
+        </div>`;
+      }
+      root.innerHTML = html;
+    }
+
+    // -----------------------------------------------------------------------
+    // MAIN RENDER
+    // -----------------------------------------------------------------------
+    function render() {
+      const app = document.getElementById('app');
+      if (!session) {
+        app.innerHTML = renderLogin();
+        document.getElementById('modal-root').innerHTML = '';
+        return;
+      }
+      const mainBody = activeNav === 'pos' ? renderPOS() : activeNav === 'kds' ? renderKDS() : activeNav === 'backoffice' ? renderBackOffice() : renderReports();
+      app.innerHTML = renderHeader() + mainBody;
+      renderModal();
+      if (activeNav === 'reports') setTimeout(initCharts, 10);
+    }
+
+    // -----------------------------------------------------------------------
+    // ACTIONS
+    // -----------------------------------------------------------------------
+    function addItemById(id) {
+      const m = state.menu.find((x) => x.id === id);
+      if (!m || !m.inStock) { showToast(m ? `${m.name} is out of stock` : 'Not found', 'error'); return; }
+      updateOrder((ord) => {
+        const ex = ord.items.find((i) => i.itemId === m.id && !i.note);
+        if (ex) ex.qty += 1;
+        else ord.items.push({ uid: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, itemId: m.id, code: m.code, name: m.name, price: m.price, qty: 1, sentQty: 0, diet: m.diet, note: '' });
+      });
+      render();
+    }
+
+    function saveAndKot() {
+      const ord = getCurrentOrder();
+      if (!ord.items.length) { showToast('Cart is empty', 'error'); return; }
+      const deltas = ord.items.map((it) => ({ ...it, deltaQty: Math.max(0, it.qty - (it.sentQty || 0)) })).filter((it) => it.deltaQty > 0);
+      if (deltas.length === 0) {
+        activeModal = 'receipt';
+        modalPayload = { type: 'kot', data: { kotNumber: state.nextKotNumber - 1, tableLabel: orderType === 'dine-in' ? selectedTableId : orderType.toUpperCase(), orderType, isSupplementary: ord.kotCount > 1, createdAt: Date.now(), items: ord.items } };
+        renderModal(); return;
+      }
+      const kotNum = state.nextKotNumber++;
+      const ticket = {
+        id: `KOT-${kotNum}`, kotNumber: kotNum, tableLabel: orderType === 'dine-in' ? selectedTableId : `${orderType.slice(0, 2).toUpperCase()}-${kotNum}`,
+        orderType, isSupplementary: (ord.kotCount || 0) > 0, createdAt: Date.now(), status: 'active',
+        items: deltas.map((d) => ({ uid: `${kotNum}-${d.uid}`, name: d.name, qty: d.deltaQty, note: d.note, done: false })),
+      };
+      applyStockDeduction(deltas.map((d) => ({ itemId: d.itemId, qty: d.deltaQty })));
+      updateOrder((o) => { o.items.forEach((it) => { it.sentQty = it.qty; }); o.kotCount = (o.kotCount || 0) + 1; if (o.status !== 'printed') o.status = 'running'; });
+      state.kdsTickets.unshift(ticket);
+      saveState();
+      activeModal = 'receipt'; modalPayload = { type: 'kot', data: ticket };
+      showToast(ticket.isSupplementary ? `Supp. KOT #${kotNum} sent` : `KOT #${kotNum} sent to KDS`);
+      render();
+    }
+
+    // Event Delegation
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const act = btn.dataset.action;
+
+      if (act === 'login-mode') { loginMode = btn.dataset.mode; loginError = ''; render(); }
+      else if (act === 'quick-fill') {
+        const u = document.getElementById('login-user');
+        const p = document.getElementById('login-pass');
+        if (btn.dataset.role === 'admin') { loginMode = 'backoffice'; u.value = state.auth.adminUser; p.value = state.auth.adminPass; }
+        else { loginMode = 'pos'; u.value = state.auth.cashierUser; p.value = state.auth.cashierPass; }
+      }
+      else if (act === 'logout') { saveSession(null); backOfficeUnlocked = false; activeNav = 'pos'; render(); }
+      else if (act === 'nav') {
+        const target = btn.dataset.nav;
+        if (target === 'backoffice' && !backOfficeUnlocked) { activeModal = 'adminGate'; renderModal(); return; }
+        activeNav = target; render();
+      }
+      else if (act === 'nav-backoffice-exp') {
+        activeModal = null;
+        if (!backOfficeUnlocked) { activeModal = 'adminGate'; renderModal(); return; }
+        activeNav = 'backoffice'; adminTab = 'expenses'; render();
+      }
+      else if (act === 'go-floor') { activeNav = 'pos'; posView = 'floor'; render(); }
+      else if (act === 'pos-view') { posView = btn.dataset.view; render(); }
+      else if (act === 'order-type') { orderType = btn.dataset.type; if (orderType !== 'dine-in') { posView = 'menu'; draftOrder.orderType = orderType; if (orderType === 'delivery' && !draftOrder.chargeAmount) draftOrder.chargeAmount = 4; } render(); }
+      else if (act === 'table-section') { tableSection = btn.dataset.section; render(); }
+      else if (act === 'select-table') { selectedTableId = btn.dataset.id; orderType = 'dine-in'; posView = 'menu'; render(); }
+      else if (act === 'category') { selectedCategory = btn.dataset.cat; render(); }
+      else if (act === 'add-item') addItemById(btn.dataset.id);
+      else if (act === 'qty') {
+        const d = Number(btn.dataset.delta);
+        updateOrder((o) => { o.items = o.items.map((i) => i.uid === btn.dataset.uid ? { ...i, qty: i.qty + d } : i).filter((i) => i.qty > 0); });
+        render();
+      }
+      else if (act === 'remove-item') { updateOrder((o) => { o.items = o.items.filter((i) => i.uid !== btn.dataset.uid); }); render(); }
+      else if (act === 'clear-cart') { updateOrder((o) => { o.items = []; }); render(); }
+      else if (act === 'edit-note') { activeModal = 'note'; modalPayload = btn.dataset.uid; renderModal(); }
+      else if (act === 'append-note') { const ta = document.getElementById('note-textarea'); ta.value = ta.value ? `${ta.value}, ${btn.dataset.text}` : btn.dataset.text; }
+      else if (act === 'clear-note') { document.getElementById('note-textarea').value = ''; }
+      else if (act === 'disc-type') { updateOrder((o) => { o.discountType = btn.dataset.type; }); render(); }
+      else if (act === 'save-order') { if (!getCurrentOrder().items.length) showToast('Add items first', 'error'); else showToast('Order saved'); }
+      else if (act === 'save-kot') saveAndKot();
+      else if (act === 'open-settle') {
+        if (!getCurrentOrder().items.length) { showToast('Cart is empty', 'error'); return; }
+        if (orderType === 'dine-in' && state.activeOrders[selectedTableId]) {
+          state.activeOrders[selectedTableId].status = 'printed';
+          const tbl = state.tables.find((t) => t.id === selectedTableId);
+          if (tbl) tbl.status = 'printed';
+          saveState();
+        }
+        activeModal = 'settle'; render();
+      }
+      else if (act === 'open-modal') {
+        if (btn.dataset.modal === 'split' && !getCurrentOrder().items.length) { showToast('Cart is empty', 'error'); return; }
+        activeModal = btn.dataset.modal; modalPayload = btn.dataset.modal === 'split' ? 2 : null; renderModal();
+      }
+      else if (act === 'split-ways') { modalPayload = Number(btn.dataset.w); renderModal(); }
+      else if (act === 'close-modal') { activeModal = null; modalPayload = null; renderModal(); }
+      else if (act === 'print-now') window.print();
+      else if (act === 'kds-filter') { kdsFilter = btn.dataset.filter; render(); }
+      else if (act === 'kds-toggle-item') {
+        const t = state.kdsTickets.find((x) => x.id === btn.dataset.tid);
+        if (t) { const it = t.items.find((i) => i.uid === btn.dataset.uid); if (it) it.done = !it.done; saveState(); render(); }
+      }
+      else if (act === 'kds-status') {
+        const t = state.kdsTickets.find((x) => x.id === btn.dataset.tid);
+        if (t) { t.status = btn.dataset.status; if (t.status === 'ready') t.items.forEach((i) => { i.done = true; }); saveState(); showToast(`Ticket marked ${t.status}`); render(); }
+      }
+      else if (act === 'bo-tab') { adminTab = btn.dataset.tab; render(); }
+      else if (act === 'exp-filter') { expenseFilter = btn.dataset.mode; render(); }
+      else if (act === 'del-exp') { state.expenses = (state.expenses || []).filter((x) => x.id !== btn.dataset.id); saveState(); render(); }
+      else if (act === 'toggle-stock') { const m = state.menu.find((x) => x.id === btn.dataset.id); if (m) { m.inStock = !m.inStock; saveState(); render(); } }
+      else if (act === 'new-menu-item') { activeModal = 'item'; modalPayload = null; renderModal(); }
+      else if (act === 'edit-menu-item') { activeModal = 'item'; modalPayload = state.menu.find((x) => x.id === btn.dataset.id); renderModal(); }
+      else if (act === 'del-menu-item') { state.menu = state.menu.filter((x) => x.id !== btn.dataset.id); saveState(); render(); }
+      else if (act === 'adj-inv') { const r = state.inventory.find((x) => x.id === btn.dataset.id); if (r) { r.stock = Math.max(0, +(r.stock + Number(btn.dataset.delta)).toFixed(2)); saveState(); render(); } }
+      else if (act === 'staff-status') { const st = state.staff.find((x) => x.id === btn.dataset.id); if (st) { st.status = btn.dataset.status; saveState(); render(); } }
+      else if (act === 'staff-all-present') { state.staff.forEach((x) => { x.status = 'Present'; }); saveState(); render(); }
+      else if (act === 'del-staff') { state.staff = state.staff.filter((x) => x.id !== btn.dataset.id); saveState(); render(); }
+      else if (act === 'del-table') { state.tables = state.tables.filter((x) => x.id !== btn.dataset.id); saveState(); render(); }
+      else if (act === 'view-bill') { const b = state.completedBills.find((x) => x.billNo === btn.dataset.billno); if (b) { activeModal = 'receipt'; modalPayload = { type: 'bill', data: b }; renderModal(); } }
+      else if (act === 'export-sales-csv') {
+        downloadCsv(`FlameMomo_Sales_${new Date().toISOString().slice(0, 10)}.csv`, ['Bill No', 'Time', 'Type', 'Table', 'Customer', 'Subtotal', 'Discount', 'Tax', 'Total', 'Mode'], state.completedBills.map((b) => [b.billNo, fmtDateTime(b.settledAt), b.orderType, b.tableLabel, `"${b.customerName}"`, b.subtotal.toFixed(2), b.discount.toFixed(2), b.tax.toFixed(2), b.grandTotal.toFixed(2), b.paymentMode]));
+        showToast('Sales CSV exported');
+      }
+      else if (act === 'export-exp-csv') {
+        downloadCsv(`FlameMomo_Expenses_${new Date().toISOString().slice(0, 10)}.csv`, ['Time', 'Category', 'Note', 'Mode', 'Amount'], (state.expenses || []).map((x) => [fmtDateTime(x.createdAt), `"${x.category}"`, `"${x.note}"`, x.mode, x.amount.toFixed(2)]));
+        showToast('Expenses CSV exported');
+      }
+      else if (act === 'reset-day') {
+        if (modalPayload !== 'confirm') { modalPayload = 'confirm'; renderModal(); return; }
+        state.activeOrders = {}; state.kdsTickets = []; state.completedBills = []; state.expenses = []; state.cashAdditions = [];
+        state.tables.forEach((t) => { t.status = 'available'; });
+        saveState(); activeModal = null; modalPayload = null; showToast('Day reset complete'); render();
+      }
+      else if (act === 'restore-demo') { state = buildInitialState(); saveState(); showToast('Demo data restored'); render(); }
+    });
+
+    // Form Submissions
+    document.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = e.target;
+
+      if (f.id === 'login-form') {
+        const u = document.getElementById('login-user').value.trim();
+        const p = document.getElementById('login-pass').value;
+        if (u === state.auth.adminUser && p === state.auth.adminPass) {
+          saveSession({ role: 'admin', username: u, loginAt: Date.now() });
+          backOfficeUnlocked = true; loginError = '';
+          activeNav = loginMode === 'backoffice' ? 'backoffice' : 'pos';
+          showToast(`Welcome Admin (${u})`);
+          render();
+        } else if (loginMode === 'pos' && u === state.auth.cashierUser && p === state.auth.cashierPass) {
+          saveSession({ role: 'cashier', username: u, loginAt: Date.now() });
+          backOfficeUnlocked = false; loginError = '';
+          activeNav = 'pos';
+          showToast(`Welcome Cashier (${u})`);
+          render();
+        } else {
+          loginError = loginMode === 'backoffice' ? 'Invalid Admin username or password.' : 'Invalid username or password.';
+          render();
+        }
+      } else if (f.id === 'admin-gate-form') {
+        if (f.password.value === state.auth.adminPass) {
+          backOfficeUnlocked = true; activeModal = null; activeNav = 'backoffice';
+          showToast('Back Office unlocked'); render();
+        } else { showToast('Incorrect Admin password', 'error'); }
+      } else if (f.id === 'quick-expense-form' || f.id === 'bo-expense-form') {
+        const amt = parseFloat(f.amount.value);
+        if (isNaN(amt) || amt <= 0) return;
+        state.expenses.unshift({ id: `exp-${Date.now()}`, createdAt: Date.now(), category: f.category.value, amount: +amt.toFixed(2), mode: f.mode.value, note: f.note.value.trim() || f.category.value });
+        saveState(); activeModal = null; showToast(`Expense saved: ${fmtMoney(amt)}`); render();
+      } else if (f.id === 'bo-cashin-form') {
+        const amt = parseFloat(f.amount.value);
+        if (isNaN(amt) || amt <= 0) return;
+        state.cashAdditions.unshift({ id: `ca-${Date.now()}`, createdAt: Date.now(), amount: +amt.toFixed(2), note: f.note.value.trim() || 'Added Cash' });
+        saveState(); showToast(`Added ${fmtMoney(amt)} to drawer`); render();
+      } else if (f.id === 'note-form') {
+        const val = document.getElementById('note-textarea').value.trim();
+        updateOrder((o) => { const it = o.items.find((x) => x.uid === modalPayload); if (it) it.note = val; });
+        activeModal = null; render();
+      } else if (f.id === 'settle-form') {
+        const ord = getCurrentOrder();
+        const totals = computeTotals(ord);
+        const mode = f.mode.value;
+        const tp = getTaxPreset();
+        const payments = mode === 'Split' ? { cash: Number(f.splitCash.value) || 0, card: Number(f.splitCard.value) || 0 } : mode === 'Cash' ? { cash: totals.grandTotal } : mode === 'Card' ? { card: totals.grandTotal } : { upi: totals.grandTotal };
+        if (mode === 'Split' && Math.abs((payments.cash + payments.card) - totals.grandTotal) > 0.05) { showToast(`Split must equal ${fmtMoney(totals.grandTotal)}`, 'error'); return; }
+        const billNo = `BILL-${state.nextBillNumber++}`;
+        const bill = { billNo, settledAt: Date.now(), orderType, tableLabel: orderType === 'dine-in' ? selectedTableId : orderType.toUpperCase(), customerName: ord.customerName || 'Walk-in', customerPhone: ord.customerPhone || '', items: ord.items.map((x) => ({ name: x.name, code: x.code, price: x.price, qty: x.qty })), subtotal: totals.subtotal, discount: totals.discount, taxLabel: tp.label, taxRate: tp.rate, tax: totals.tax, charge: totals.charge, roundOff: totals.roundOff, grandTotal: totals.grandTotal, paymentMode: mode, payments };
+        applyStockDeduction(ord.items.map((i) => ({ itemId: i.itemId, qty: Math.max(0, i.qty - (i.sentQty || 0)) })).filter((x) => x.qty > 0));
+        state.completedBills.unshift(bill);
+        if (orderType === 'dine-in' && selectedTableId) { delete state.activeOrders[selectedTableId]; const tbl = state.tables.find((t) => t.id === selectedTableId); if (tbl) tbl.status = 'available'; }
+        else { draftOrder = { orderId: `ORD-${state.nextOrderSeq++}`, orderType, tableId: null, startedAt: Date.now(), customerName: '', customerPhone: '', discountType: 'percent', discountValue: 0, chargeAmount: orderType === 'delivery' ? 4 : 0, status: 'new', kotCount: 0, items: [] }; }
+        saveState(); activeModal = 'receipt'; modalPayload = { type: 'bill', data: bill };
+        showToast(`${billNo} settled via ${mode}!`); render();
+      } else if (f.id === 'menu-item-form') {
+        const id = f.id.value;
+        const rec = { id: id === 'new' ? `m-${Date.now()}` : id, code: f.code.value.trim().toUpperCase(), name: f.name.value.trim(), category: f.category.value, price: parseFloat(f.price.value) || 0, diet: f.diet.value, inStock: f.inStock.checked, recipe: [] };
+        if (id === 'new') state.menu.unshift(rec);
+        else { const idx = state.menu.findIndex((x) => x.id === id); if (idx >= 0) state.menu[idx] = { ...state.menu[idx], ...rec }; }
+        saveState(); activeModal = null; showToast('Menu item saved'); render();
+      } else if (f.id === 'bo-staff-form') {
+        state.staff.push({ id: `st-${Date.now()}`, name: f.name.value.trim(), role: f.role.value.trim(), phone: f.phone.value.trim(), status: 'Present' });
+        saveState(); showToast('Staff added'); render();
+      } else if (f.id === 'bo-table-form') {
+        const lbl = f.label.value.trim().toUpperCase();
+        if (state.tables.some((t) => t.id === lbl)) { showToast('Table already exists', 'error'); return; }
+        state.tables.push({ id: lbl, label: lbl, section: f.section.value, seats: Number(f.seats.value) || 4, status: 'available' });
+        saveState(); showToast(`Table ${lbl} added`); render();
+      } else if (f.id === 'bo-outlet-form') {
+        state.outletOverrides[state.outletId] = { name: f.name.value.trim(), branch: f.branch.value.trim(), phone: f.phone.value.trim(), trn: f.trn.value.trim(), address: f.address.value.trim() };
+        state.taxPresetId = f.taxPresetId.value;
+        saveState(); showToast('Outlet settings updated'); render();
+      } else if (f.id === 'bo-security-form') {
+        state.auth = { adminUser: f.adminUser.value.trim(), adminPass: f.adminPass.value, cashierUser: f.cashierUser.value.trim(), cashierPass: f.cashierPass.value };
+        saveState(); showToast('Login passwords updated!'); render();
+      }
+    });
+
+    // Inputs & Selects
+    document.addEventListener('input', (e) => {
+      const id = e.target.id;
+      if (id === 'quick-search') { searchQuery = e.target.value; if (posView !== 'menu') posView = 'menu'; render(); const el = document.getElementById('quick-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
+      else if (id === 'cust-name') updateOrder((o) => { o.customerName = e.target.value; });
+      else if (id === 'cust-phone') updateOrder((o) => { o.customerPhone = e.target.value; });
+      else if (id === 'disc-val') { updateOrder((o) => { o.discountValue = e.target.value; }); render(); const el = document.getElementById('disc-val'); if (el) el.focus(); }
+      else if (id === 'charge-val') { updateOrder((o) => { o.chargeAmount = e.target.value; }); render(); const el = document.getElementById('charge-val'); if (el) el.focus(); }
+      else if (id === 'bill-search') { billSearch = e.target.value; render(); const el = document.getElementById('bill-search'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
+      else if (id === 'cash-recv') {
+        const ch = Math.max(0, (Number(e.target.value) || 0) - computeTotals(getCurrentOrder()).grandTotal);
+        const box = document.getElementById('cash-change'); if (box) box.textContent = fmtMoney(ch);
+      }
+    });
+
+    document.addEventListener('change', (e) => {
+      if (e.target.id === 'outlet-select') { state.outletId = e.target.value; saveState(); render(); }
+      else if (e.target.id === 'tax-select') { state.taxPresetId = e.target.value; saveState(); render(); }
+      else if (e.target.id === 'settle-mode') {
+        const m = e.target.value;
+        document.getElementById('settle-cash-box')?.classList.toggle('hidden', m !== 'Cash');
+        document.getElementById('settle-split-box')?.classList.toggle('hidden', m !== 'Split');
+      }
+    });
+
+    // Keyboard Shortcuts
+    document.addEventListener('keydown', (e) => {
+      if (!session) return;
+      if (e.key === 'Escape') { activeModal = null; renderModal(); return; }
+      if (e.key === 'Enter' && e.target.id === 'quick-search' && searchQuery.trim()) {
+        e.preventDefault();
+        const q = searchQuery.trim().toLowerCase();
+        const hit = state.menu.find((m) => m.code.toLowerCase() === q) || state.menu.find((m) => m.name.toLowerCase().includes(q));
+        if (hit) { addItemById(hit.id); searchQuery = ''; render(); showToast(`Added ${hit.name}`); }
+      }
+      const inInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName);
+      if ((e.key === '/' && !inInput) || e.key === 'F2') { e.preventDefault(); activeNav = 'pos'; posView = 'menu'; render(); document.getElementById('quick-search')?.focus(); }
+      else if (e.key === 'F7') { e.preventDefault(); if (getCurrentOrder().items.length) showToast('Order saved'); }
+      else if (e.key === 'F8') { e.preventDefault(); saveAndKot(); }
+      else if (e.key === 'F9') { e.preventDefault(); if (getCurrentOrder().items.length) { activeModal = 'settle'; renderModal(); } }
+    });
+
+    // Live timer tick (updates timers cleanly without losing focus)
+    setInterval(() => {
+      document.querySelectorAll('.table-timer').forEach((el) => {
+        const start = Number(el.dataset.start);
+        if (start) el.textContent = (el.textContent.includes('⏱') ? '⏱ ' : '') + fmtElapsed(start);
+      });
+    }, 1000);
+
+
+    // -----------------------------------------------------------------------
+    // FIREBASE REALTIME DATABASE SYNC (REST API + Offline Fallback)
+    // -----------------------------------------------------------------------
+    const FIREBASE_STATE_URL = 'https://flame-momo-default-rtdb.asia-southeast1.firebasedatabase.app/flame_momo/pos_state.json';
+    const CLIENT_ID = 'c-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
+    let fbStatus = 'connecting'; // connecting | live | offline
+    let fbPushTimer = null;
+    let lastLocalUpdatedAt = Number((state && state._updatedAt) || 0);
+
+    function setFbBadge() {
+      const el = document.getElementById('fb-sync-badge');
+      if (!el) return;
+      if (fbStatus === 'live') {
+        el.className = 'hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-extrabold';
+        el.innerHTML = '<span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> Cloud Live';
+      } else if (fbStatus === 'connecting') {
+        el.className = 'hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-extrabold';
+        el.innerHTML = '<span class="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse"></span> Syncing...';
+      } else {
+        el.className = 'hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 text-[10px] font-extrabold';
+        el.innerHTML = '<span class="h-1.5 w-1.5 rounded-full bg-slate-400"></span> Offline Local';
+      }
+    }
+
+    function pushStateToFirebase() {
+      clearTimeout(fbPushTimer);
+      fbPushTimer = setTimeout(async () => {
+        try {
+          const payload = { ...state, _updatedAt: lastLocalUpdatedAt, _clientId: CLIENT_ID };
+          const res = await fetch(FIREBASE_STATE_URL, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          fbStatus = res.ok ? 'live' : 'offline';
+        } catch {
+          fbStatus = 'offline';
+        }
+        setFbBadge();
+      }, 250);
+    }
+
+    async function pullStateFromFirebase(isInitial = false) {
+      try {
+        const res = await fetch(FIREBASE_STATE_URL, { cache: 'no-store' });
+        if (!res.ok) { fbStatus = 'offline'; setFbBadge(); return; }
+        const remote = await res.json();
+        fbStatus = 'live';
+        if (remote && Array.isArray(remote.menu) && remote.auth) {
+          const remoteTs = Number(remote._updatedAt || 0);
+          if (isInitial && remoteTs >= lastLocalUpdatedAt) {
+            state = remote;
+            lastLocalUpdatedAt = remoteTs;
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+            render();
+          } else if (!isInitial && remoteTs > lastLocalUpdatedAt && remote._clientId !== CLIENT_ID) {
+            const activeEl = document.activeElement;
+            const isTyping = activeEl && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName);
+            state = remote;
+            lastLocalUpdatedAt = remoteTs;
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+            if (!isTyping) render();
+          }
+        } else if (isInitial && !remote) {
+          // First run: seed Firebase with initial Flame Momo state
+          lastLocalUpdatedAt = Date.now();
+          pushStateToFirebase();
+        }
+      } catch {
+        fbStatus = 'offline';
+      }
+      setFbBadge();
+    }
+
+    // Also listen for same-browser cross-tab updates
+    window.addEventListener('storage', (e) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (parsed && Number(parsed._updatedAt || 0) > lastLocalUpdatedAt) {
+            state = parsed;
+            lastLocalUpdatedAt = Number(parsed._updatedAt || 0);
+            render();
+          }
+        } catch {}
+      }
+    });
+
+    // Boot
+    render();
+    setFbBadge();
+    pullStateFromFirebase(true);
+    setInterval(() => pullStateFromFirebase(false), 2500);
+  })();
+  </script>
+</body>
+</html>
